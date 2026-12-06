@@ -6,12 +6,13 @@ import { INSTALL_SOURCES, LTV_DIMENSIONS, METRICS, type Alert, type Insights, ty
 import { reconciliation } from "../apple/sales";
 import { listAdsNames, parseAdsNames, putAdsNames } from "../lib/ads-names";
 import { attributedRevenue } from "../lib/attribution";
+import { attributionHealth, HEALTH_MAX_DAYS, installAttribution } from "../lib/install-attribution";
 import { isInstallSource } from "../lib/test-data";
 import { ltv, ltvSummary } from "../lib/ltv";
 import { requirePermission, wsId, type AppEnv } from "../lib/auth";
 import { atRisk, breakdown, bumpDataVersion, chart, cohorts, customer, forecast, goalsList, mrrMovement, overview, transactions, type Scope } from "../lib/metrics";
 import { GOAL_COLUMNS, GOAL_METRIC_INFO, GOALS_MAX, parseGoalInput, rowScope, rowValues, sameAppSet, sameTarget, unknownApps, type GoalRow, type GoalValues } from "../lib/goals";
-import { FxCache, addDays, dayOf } from "../lib/money";
+import { FxCache, addDays, dayOf, dayStart } from "../lib/money";
 import { newId, now } from "../lib/util";
 import { projection, summaryOf } from "../lib/projection";
 
@@ -370,6 +371,32 @@ metricRoutes.get("/revenue/attributed", read, async (c) => {
   const r = await attributedRevenue(c.env, { workspaceId: wsId(c), from, to, appIds, ...(includeTest ? { includeTest } : {}) });
   const r2 = (n: number) => Math.round(n * rate * 100) / 100;
   return c.json({ currency, from, to, ...(includeTest ? { includeTest } : {}), coverage: r.coverage, rows: r.rows.map((x) => ({ ...x, revenue: r2(x.revenue), proceeds: r2(x.proceeds) })) });
+});
+
+/** The workspace's app, or null. */
+async function ownApp(c: Ctx): Promise<string | null> {
+  const app = await c.var.db.prepare("SELECT id FROM apps WHERE id = ? AND workspace_id = ?").bind(c.req.param("id"), wsId(c)).first<{ id: string }>();
+  return app?.id ?? null;
+}
+
+/**
+ * RevflareKit attribution health of an app per UTC day and install country (range / from / to, at most 92 days, default
+ * 14): installs, token sent, Apple attributed true / false, pending, failed (no token), error reasons.
+ */
+metricRoutes.get("/apps/:id/attribution/health", read, async (c) => {
+  const appId = await ownApp(c);
+  if (!appId) return c.json({ error: "Not found" }, 404);
+  const { from, to } = range(c, 14);
+  if (dayStart(to) - dayStart(from) >= HEALTH_MAX_DAYS * 86_400_000) return c.json({ error: `At most ${HEALTH_MAX_DAYS} days` }, 400);
+  return c.json(await attributionHealth(c.env, { workspaceId: wsId(c), appId, from, to }));
+});
+
+/** One RevflareKit install's attribution state (status, Apple's answer, attempts, error, token sent...). */
+metricRoutes.get("/apps/:id/installs/:installId", read, async (c) => {
+  const appId = await ownApp(c);
+  if (!appId) return c.json({ error: "Not found" }, 404);
+  const r = await installAttribution(c.env, { appId, installId: c.req.param("installId") });
+  return r ? c.json(r) : c.json({ error: "No such install" }, 404);
 });
 
 /** Apple Ads campaign / ad group / keyword names of the workspace. */

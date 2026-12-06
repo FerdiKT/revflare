@@ -51,7 +51,7 @@ revflare breakdown --by app|country|product [--metric revenue] [--range 28d]
 revflare mrr-movement [--range 12m] [--interval month]
 revflare transactions [--kind new,conversion,renewal,trial,one_time] [--app X] [--country US] [--refunded] [--source apple_ads|google_ads|referral|organic|unknown] [--quick] [--limit 50] [--follow]
 revflare transactions --cancellations [--quick]    # auto-renew turned off (App Store / Google Play), newest first, with the time since the purchase
-revflare customer <id>                             # first / last seen (last seen = last time in the app or their own purchase, never renewals), recent activity (latest sessions as event flows: app_open → paywall_view → purchase_success), install time, install→buy / buy→cancel / buy→refund durations, quick flags, spend, subscriptions (auto-renew off = cancelled, with the date), transactions, notification history, acquisition
+revflare customer <id>                             # first / last seen (last seen = last time in the app or their own purchase, never renewals), recent activity (latest sessions as event flows: app_open → paywall_view → purchase_success), install time, install→buy / buy→cancel / buy→refund durations, quick flags, spend, subscriptions (auto-renew off = cancelled, with the date), transactions, notification history, acquisition and each install's attribution state (status, Apple attributed, token sent, attempts, error)
 revflare at-risk                                   # billing retry, grace period, auto-renew off
 revflare forecast [--days 30]
 revflare projection [--app <app>] [--summary] [--segments] [--upcoming <n>]   # 30/90/365-day projection: existing subscribers vs with new subscribers + one-time, 90% bands, MRR, per app, upcoming annual renewals, renewal rates (low-data segments), backtest error
@@ -64,6 +64,8 @@ revflare goals add --target N [--name T] [--metric revenue|proceeds|mrr|new_subs
 revflare goals edit <id> [same options] [--all-apps] [--no-notify] | goals archive <id...> [--undo] | goals reorder <id...> | goals rm <id...>   # need manage
 revflare attribution [--range 28d] [--app X] [--by campaign|adgroup|keyword] [--include-test]   # Apple Ads revenue (RevflareKit), with names
 revflare attribution names [list | import <file|->]   # Apple Ads names (CSV / TSV kind,id,name or JSON; import needs manage)
+revflare attribution health <app> [--range 14d | --from D --to D] [--country US]   # per day × country: installs, token sent, Apple Ads, organic (Apple said no), retried, pending, failed (no token), error reasons
+revflare attribution install <app> <install-id>    # one install: status pending/resolved/failed, Apple attributed true/false, token sent, attempts, error, resolved at, claim / conversion type, Apple country, campaign ids
 revflare ltv [--app X] [--by source|campaign|adgroup|keyword|country] [--cohort week] [--range 12m] [--proceeds]   # LTV per install cohort: D0/D7/D30/D90/D180 per install
 revflare ltv --summary [--by campaign] [--range 90d]   # per group, pooled over installs old enough per horizon (payback / ROAS)
 revflare sdk-key <app>                             # the app's RevflareKit SDK key (also: revflare app <app> --sdk-key)
@@ -366,6 +368,7 @@ Question → command:
   --cancellations`. Per customer: `customer <id>` (Install→buy, Buy→cancel, Quick lines). Install times need
   RevflareKit; without it only the cancellation side is known.
 - "Which Apple Ads campaigns / keywords make money?" → `attribution --range 90d --by campaign|keyword --json`.
+- "Did this sale really come from an ad?" / "Apple Ads counts more installs than Revflare" → `customer <id>` (each install's status, Apple's answer, attempts, error) and `attribution health <app> --from D --to D --json` next to Apple Ads tap installs per day and country (`adsflare`): ADS below tap installs = ad installs Revflare could not attribute (Apple said organic, failed 404 / expired, no token, or redownloads on a device that already had an install id).
 - "Which recent sales came from Apple Ads? / where did this customer come from?" → `transactions --source apple_ads` /
   `customer <id>` (Acquisition line).
 - "What is an install worth / D30 LTV per campaign / do Apple Ads users pay more than organic?" → `ltv --summary --by

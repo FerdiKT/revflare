@@ -3,6 +3,7 @@ import { Link } from "react-router";
 import { ChevronRight, Megaphone, Tags } from "lucide-react";
 import type { AttributedRevenue, Interval } from "@shared/types";
 import { AdsNamesDialog } from "../components/AdsNamesDialog";
+import { AttributionHealthCard } from "../components/AttributionHealthCard";
 import { ChartSkeleton, Legend, OTHER_COLOR, PALETTE, TimeChart } from "../components/charts";
 import { FilterBar } from "../components/FilterBar";
 import { AppIcon } from "../components/Logo";
@@ -330,6 +331,7 @@ export function AppleAdsPage() {
           </Card>
         </>
       )}
+      {d && !(empty && d.coverage.installs === 0) && <AttributionHealthCard appId={apps.length === 1 ? apps[0] : null} from={d.from} to={d.to} />}
     </>
   );
 }

@@ -654,6 +654,8 @@ export interface Customer {
   events?: CustomerEvent[];
   /** RevflareKit install ids linked to the customer (newest activity first, at most 20). */
   installIds?: string[];
+  /** Attribution state of each linked install (same order as installIds). */
+  installs?: InstallAttribution[];
   /** What the customer did in the app lately: their latest sessions with the events of each (null: no install linked). */
   activity?: CustomerActivity | null;
 }
@@ -1126,6 +1128,72 @@ export interface AttributedRevenue {
     installs: number;
     payers: number;
   }[];
+}
+
+/** pending: Apple has not answered yet (retried by the cron for 24 h) | resolved: Apple answered | failed: no token, token expired, Apple refused or too many attempts. */
+export type AttributionStatus = "pending" | "resolved" | "failed";
+
+/** One RevflareKit install's attribution row (GET /customers/:id `installs`, GET /apps/:id/installs/:installId). */
+export interface InstallAttribution {
+  installId: string;
+  source: InstallSource;
+  status: AttributionStatus;
+  /** Apple's answer `attribution` (resolved installs only; null otherwise). */
+  attributed: boolean | null;
+  /** The install sent an AdServices token (false: the device gave none, e.g. Xcode build or AdServices unavailable). */
+  tokenSent: boolean;
+  /** Calls to Apple's attribution API so far. */
+  attempts: number;
+  /** Last error (Apple's HTTP status and answer, "token expired", "no token"...), null when none. */
+  error: string | null;
+  createdAt: number;
+  updatedAt: number;
+  resolvedAt: number | null;
+  installedAt: number | null;
+  /** Country of the install's first report (Cloudflare), and Apple's countryOrRegion for attributed installs. */
+  installCountry: string | null;
+  adsCountry: string | null;
+  /** Apple: Click | Impression (Detailed attribution only, with ATT). */
+  claimType: string | null;
+  /** Apple: Download | Redownload. */
+  conversionType: string | null;
+  clickDate: string | null;
+  campaignId: string | null;
+  adGroupId: string | null;
+  keywordId: string | null;
+  appVersion: string | null;
+  environment: string | null;
+  test: boolean;
+}
+
+/** One day × country of GET /apps/:id/attribution/health (installs counted on the day they first reported, UTC). */
+export interface AttributionHealthRow {
+  date: string;
+  /** Apple's country for attributed installs, else the install's first report country; "??" when unknown. */
+  country: string;
+  /** Installs that reported (production; test devices and Apple's test attribution left out). */
+  installs: number;
+  tokenSent: number;
+  /** Resolved with attribution true / false. */
+  attributed: number;
+  notAttributed: number;
+  /** Of them, answered only after Apple's first call failed (404 / 5xx: Apple not ready yet). */
+  attributedRetried: number;
+  notAttributedRetried: number;
+  pending: number;
+  failed: number;
+  /** failed without ever sending a token (the device gave none). */
+  noToken: number;
+  /** Error reason → installs (pending and failed). */
+  errors: Record<string, number>;
+}
+
+export interface AttributionHealth {
+  appId: string;
+  from: string;
+  to: string;
+  totals: Omit<AttributionHealthRow, "date" | "country">;
+  rows: AttributionHealthRow[];
 }
 
 /**

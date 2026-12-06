@@ -78,6 +78,7 @@ async function resolveRow(db: Db, appId: string, installId: string, token: strin
         installId,
       )
       .run();
+    await installSettled(db, appId, installId, t);
     return;
   }
   const failed = "failed" in r || attempts + 1 >= MAX_ATTEMPTS;
@@ -85,6 +86,22 @@ async function resolveRow(db: Db, appId: string, installId: string, token: strin
     .prepare("UPDATE attributions SET status = ?, attempts = ?, error = ?, token = CASE WHEN ? THEN NULL ELSE token END, updated_at = ? WHERE app_id = ? AND install_id = ?")
     .bind(failed ? "failed" : "pending", attempts + 1, "failed" in r ? r.failed : r.error, failed ? 1 : 0, t, appId, installId)
     .run();
+  if (failed) await installSettled(db, appId, installId, t);
+}
+
+/**
+ * An install's source settled (pending → apple_ads / organic): sales already linked to it read their source through
+ * the live join (TX_INSTALL_JOINS, attributedRevenue), but cached reads (attribution options, LTV's day cache of
+ * install bases...) refresh only on a new data version / install epoch. Bumped only when the install has linked purchases (one index probe), so most installs write nothing.
+ */
+async function installSettled(db: Db, appId: string, installId: string, t: number) {
+  const linked = await db.prepare("SELECT 1 AS x FROM install_links WHERE app_id = ? AND install_id = ? LIMIT 1").bind(appId, installId).first<{ x: number }>();
+  if (!linked) return;
+  const app = await db.prepare("SELECT workspace_id FROM apps WHERE id = ?").bind(appId).first<{ workspace_id: string }>();
+  if (!app) return;
+  await db.prepare("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(`data_version:${app.workspace_id}`, String(t)).run();
+  // LTV's day cache of install bases (worker/lib/ltv.ts) too: the install's purchases change group.
+  installsChanged(app.workspace_id);
 }
 
 export interface SdkReport {
@@ -319,7 +336,8 @@ export const retryAttributions = defineDbFunction("retryAttributions", async (db
     // Tokens expire after 24 hours.
     const age = await db.prepare("SELECT created_at FROM attributions WHERE app_id = ? AND install_id = ?").bind(r.app_id, r.install_id).first<{ created_at: number }>();
     if (age && age.created_at < now() - 23 * 3_600_000) {
-      await db.prepare("UPDATE attributions SET status = 'failed', token = NULL, error = 'token expired' WHERE app_id = ? AND install_id = ?").bind(r.app_id, r.install_id).run();
+      await db.prepare("UPDATE attributions SET status = 'failed', token = NULL, error = 'token expired', updated_at = ? WHERE app_id = ? AND install_id = ?").bind(now(), r.app_id, r.install_id).run();
+      await installSettled(db, r.app_id, r.install_id, now());
       continue;
     }
     await resolveRow(db, r.app_id, r.install_id, r.token, r.attempts, env);
@@ -518,3 +536,4 @@ export const attributionOptions = cachedFn("attributionOptions", async (db, args
   for (const x of out.keywords) x.name = names.get(nameKey("keyword", x.id)) ?? null;
   return out;
 });
+

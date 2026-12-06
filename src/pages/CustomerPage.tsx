@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Link, useNavigate, useParams } from "react-router";
 import { ArrowLeft, ChevronRight, Clock, Download, MousePointerClick, UserRound, Zap } from "lucide-react";
 import { flag } from "@shared/countries";
-import type { AdsAttribution, Customer, CustomerEvent, CustomerSession, Transaction } from "@shared/types";
+import type { AdsAttribution, Customer, InstallAttribution, CustomerEvent, CustomerSession, Transaction } from "@shared/types";
 import { AppIcon } from "../components/Logo";
 import { SubscriptionStatus } from "../components/SubscriptionStatus";
 import { AdsBadge, adsName, isQuick, KindBadge, OfferBadge, offerText } from "../components/TransactionRow";
@@ -87,7 +87,7 @@ export function CustomerPage() {
             </dl>
           </Card>
 
-          <AcquisitionCard a={d.attribution} />
+          <AcquisitionCard a={d.attribution} installs={d.installs ?? []} />
 
           <RefundConsentCard id={d.id} consent={d.refundDataConsent !== false} onChange={() => c.refetch()} />
 
@@ -339,7 +339,7 @@ function RefundConsentCard({ id, consent, onChange }: { id: string; consent: boo
 }
 
 /** Where the customer came from: the RevflareKit install of their first linked purchase. */
-function AcquisitionCard({ a }: { a: AdsAttribution | null | undefined }) {
+function AcquisitionCard({ a, installs }: { a: AdsAttribution | null | undefined; installs: InstallAttribution[] }) {
   const source = a?.source ?? "unknown";
   return (
     <Card className="mt-5">
@@ -384,6 +384,33 @@ function AcquisitionCard({ a }: { a: AdsAttribution | null | undefined }) {
           ))}
           {a.test && <p className="text-xs text-zinc-500 sm:col-span-3">Test (sandbox) attribution: Apple&rsquo;s AdServices test payload, left out of attributed revenue, LTV and Meta.</p>}
         </dl>
+      )}
+      {installs.length > 0 && (
+        <div className="border-t border-zinc-100 px-5 py-4 text-sm dark:border-zinc-800">
+          <p className="mb-2 text-xs font-medium text-zinc-500">RevflareKit installs</p>
+          <ul className="space-y-2">
+            {installs.map((i) => (
+              <li key={i.installId} className="min-w-0">
+                <span className="font-mono text-xs">{i.installId}</span>
+                <span className="ml-2 text-xs text-zinc-500">
+                  {[
+                    i.status,
+                    i.attributed === null ? null : i.attributed ? "Apple: attributed" : "Apple: not attributed",
+                    i.tokenSent ? "token sent" : "no token",
+                    `${i.attempts} ${i.attempts === 1 ? "attempt" : "attempts"}`,
+                    i.error ? `error: ${i.error}` : null,
+                    i.resolvedAt ? `resolved ${new Date(i.resolvedAt).toLocaleString()}` : null,
+                    i.conversionType,
+                    i.claimType,
+                    i.adsCountry ?? i.installCountry,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
     </Card>
   );

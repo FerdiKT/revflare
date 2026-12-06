@@ -149,9 +149,22 @@ export function mcpRoutes(api: { fetch: (req: Request, env: Env, ctx: ExecutionC
     get_customer: {
       description:
         "One customer: firstSeenAt / lastSeenAt (ms; lastSeenAt = when they last used the app: RevflareKit activity or a purchase they made, never renewals or store notifications; firstSeenSource install | purchase, lastSeenSource app | purchase), installedAt (RevflareKit install), timing (installToPurchaseMs, purchaseToCancelMs, purchaseToRefundMs, quickPurchase / quickCancel: within 5 minutes), " +
-        "subscriptions (autoRenew false on a running one = cancelled, ends at expiresAt; autoRenewOffAt = when it was turned off, cancelledAfterMs = how long after the purchase), all transactions, total spent, attribution (Apple Ads campaign / ad group / keyword, organic or unknown) events: the store notification history (type / subtype / at, newest first), installIds and activity: what they did in the app lately, their latest sessions (newest first) each with its events in order (name, detail = screen / step / placement / offering / product, count of repeats); activity.source events = every event (app_open, screens...), key_events = paywall / purchase / onboarding only.",
+        "subscriptions (autoRenew false on a running one = cancelled, ends at expiresAt; autoRenewOffAt = when it was turned off, cancelledAfterMs = how long after the purchase), all transactions, total spent, attribution (Apple Ads campaign / ad group / keyword, organic or unknown) events: the store notification history (type / subtype / at, newest first), installIds, installs (each install's attribution state: source, status pending | resolved | failed, attributed = Apple's answer, tokenSent, attempts, error, resolvedAt, claimType, conversionType, adsCountry / installCountry, campaign / ad group / keyword ids) and activity: what they did in the app lately, their latest sessions (newest first) each with its events in order (name, detail = screen / step / placement / offering / product, count of repeats); activity.source events = every event (app_open, screens...), key_events = paywall / purchase / onboarding only.",
       inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
       run: (c, a) => call(c, "GET", `/customers/${seg(a.id)}`),
+    },
+    get_install_attribution: {
+      description:
+        "One RevflareKit install's attribution state: source, status (pending: Apple not answered yet, retried 24 h | resolved | failed), attributed (Apple's answer), tokenSent (false: the device gave no AdServices token), attempts, error (Apple's HTTP status, token expired, no token), createdAt / resolvedAt, installCountry / adsCountry, claimType, conversionType (Download | Redownload), clickDate, campaign / ad group / keyword ids, appVersion, environment.",
+      inputSchema: { type: "object", properties: { app: { type: "string", description: "App id" }, installId: { type: "string" } }, required: ["app", "installId"] },
+      run: (c, a) => call(c, "GET", `/apps/${seg(a.app)}/installs/${seg(a.installId)}`),
+    },
+    get_attribution_health: {
+      description:
+        "RevflareKit attribution health of one app per UTC day (first report) and install country: installs, tokenSent, attributed (Apple said true), notAttributed (false = organic), pending, failed, noToken and error reasons (HTTP 404, token expired, no token...), with totals. " +
+        "Production installs only (test devices / test attribution left out). Compare installs + attributed with Apple Ads tapInstalls to estimate attribution loss. Default 14 days, at most 92.",
+      inputSchema: { type: "object", properties: { app: { type: "string", description: "App id" }, range: rangeProps.range, from: rangeProps.from, to: rangeProps.to }, required: ["app"] },
+      run: (c, a) => call(c, "GET", `/apps/${seg(a.app)}/attribution/health${query(a, ["range", "from", "to"])}`),
     },
     get_at_risk: {
       description: "Revenue at risk: subscriptions in billing retry or grace period and those with auto-renew turned off, with the MRR involved.",

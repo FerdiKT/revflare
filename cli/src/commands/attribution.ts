@@ -3,9 +3,9 @@ import { str } from "../args.js";
 import type { Command, Ctx } from "../context.js";
 import { CliError, UsageError } from "../errors.js";
 import { readStdin } from "../io.js";
-import { c, eprintln, fmtMoney, fmtNum, fmtPct, println, printJson, table } from "../format.js";
+import { c, eprintln, fmtMoney, fmtNum, fmtPct, fmtWhen, println, printJson, table } from "../format.js";
 import { resolveApp } from "../resolve.js";
-import type { AdsName, AdsNameKind, AdsNames, AdsNamesUpdate, App, AttributedRevenue } from "../types.js";
+import type { AdsName, AdsNameKind, AdsNames, AdsNamesUpdate, App, AttributedRevenue, AttributionHealth, InstallAttribution } from "../types.js";
 import { APP_OPTION, CURRENCY_OPTION, RANGE_OPTIONS, rangeQuery, scopeQuery } from "./common.js";
 
 export type AttributionLevel = "campaign" | "adgroup" | "keyword";
@@ -192,9 +192,102 @@ async function namesCommand(ctx: Ctx, positionals: string[]) {
 /** Names per PUT request (the server's limit). */
 const ADS_NAMES_LIMIT = 1000;
 
+
+/** One line of an install's attribution state: "<id>  resolved · Apple: not attributed · token sent · 1 attempt · ...". */
+export function installLine(i: InstallAttribution): string {
+  const status = i.status === "resolved" ? c.green("resolved") : i.status === "pending" ? c.yellow("pending") : c.red("failed");
+  const apple = i.attributed === null ? null : i.attributed ? c.green("Apple: attributed") : "Apple: not attributed";
+  const parts = [
+    status,
+    apple,
+    i.tokenSent ? "token sent" : c.yellow("no token"),
+    `${i.attempts} ${i.attempts === 1 ? "attempt" : "attempts"}`,
+    i.error ? c.red(`error: ${i.error}`) : null,
+    i.resolvedAt ? `resolved ${fmtWhen(i.resolvedAt)}` : null,
+    i.conversionType ? `conversion ${i.conversionType}` : null,
+    i.claimType ? `claim ${i.claimType}` : null,
+    i.adsCountry ? `Apple country ${i.adsCountry}` : i.installCountry ? `country ${i.installCountry}` : null,
+    i.environment && i.environment !== "production" ? c.yellow(i.environment) : null,
+    i.test ? c.yellow("test attribution") : null,
+  ].filter(Boolean);
+  return `${i.installId}  ${parts.join(c.gray(" · "))}`;
+}
+
+async function installCommand(ctx: Ctx, positionals: string[]) {
+  if (positionals.length !== 3) throw new UsageError("Usage: revflare attribution install <app> <install-id>");
+  const a = resolveApp(positionals[1], (await ctx.apps()).items);
+  const r = await ctx.api.get<InstallAttribution>(`/apps/${encodeURIComponent(a.id)}/installs/${encodeURIComponent(positionals[2].toLowerCase())}`);
+  if (ctx.json) return printJson(r);
+  const row = (k: string, v: string | number | boolean | null) => println(`${c.gray(k.padEnd(16))}${v === null ? c.gray("-") : String(v)}`);
+  println(`${c.bold("Install")}  ${r.installId}  ${c.gray(a.name)}`);
+  row("Source", r.source);
+  row("Status", r.status);
+  row("Apple attributed", r.attributed);
+  row("Token sent", r.tokenSent);
+  row("Attempts", r.attempts);
+  row("Error", r.error);
+  row("First report", fmtWhen(r.createdAt));
+  row("Installed", r.installedAt ? fmtWhen(r.installedAt) : null);
+  row("Resolved", r.resolvedAt ? fmtWhen(r.resolvedAt) : null);
+  row("Install country", r.installCountry);
+  row("Apple country", r.adsCountry);
+  row("Conversion", r.conversionType);
+  row("Claim", r.claimType);
+  row("Click date", r.clickDate);
+  row("Campaign", r.campaignId);
+  row("Ad group", r.adGroupId);
+  row("Keyword", r.keywordId);
+  row("App version", r.appVersion);
+  row("Environment", r.environment);
+  if (r.test) row("Test attribution", true);
+}
+
+async function healthCommand(ctx: Ctx, positionals: string[], values: Record<string, unknown>) {
+  if (positionals.length !== 2) throw new UsageError("Usage: revflare attribution health <app> [--range 14d | --from D --to D] [--country US]");
+  const a = resolveApp(positionals[1], (await ctx.apps()).items);
+  const q: Record<string, string | undefined> = { ...rangeQuery(values as never) };
+  if (!q.range && !q.from) q.range = "14d";
+  const d = await ctx.api.get<AttributionHealth>(`/apps/${encodeURIComponent(a.id)}/attribution/health`, q);
+  const only = str(values.country as never)?.toUpperCase();
+  const rows = only ? d.rows.filter((r) => r.country === only) : d.rows;
+  if (ctx.json) return printJson(only ? { ...d, rows } : d);
+  println(`${c.bold("Attribution health")}  ${a.name}  ${d.from} → ${d.to}  ${c.gray("installs by first report day (UTC) and country")}`);
+  if (!rows.length) return println("No installs reported in this range.");
+  const errs = (e: Record<string, number>) =>
+    Object.entries(e)
+      .sort((x, y) => y[1] - x[1])
+      .map(([k, n]) => `${k} ${n}`)
+      .join(", ");
+  println(
+    table(
+      [
+        { header: "DAY" },
+        { header: "CTRY" },
+        { header: "INSTALLS", align: "right" },
+        { header: "TOKEN", align: "right" },
+        { header: "ADS", align: "right" },
+        { header: "ORGANIC", align: "right" },
+        { header: "RETRIED", align: "right" },
+        { header: "PENDING", align: "right" },
+        { header: "FAILED", align: "right" },
+        { header: "NO TOKEN", align: "right" },
+        { header: "ERRORS", flex: true },
+      ],
+      rows.map((r) => [r.date, r.country, fmtNum(r.installs), fmtNum(r.tokenSent), fmtNum(r.attributed), fmtNum(r.notAttributed), `${r.attributedRetried}/${r.notAttributedRetried}`, fmtNum(r.pending), fmtNum(r.failed), fmtNum(r.noToken), errs(r.errors)]),
+    ),
+  );
+  const t = d.totals;
+  println("");
+  println(
+    `${c.bold("Total")} ${fmtNum(t.installs)} installs · ${fmtNum(t.tokenSent)} sent a token · ${fmtNum(t.attributed)} Apple Ads · ${fmtNum(t.notAttributed)} organic · ${fmtNum(t.pending)} pending · ${fmtNum(t.failed)} failed (${fmtNum(t.noToken)} no token)`,
+  );
+  if (Object.keys(t.errors).length) println(`${c.bold("Errors")} ${errs(t.errors)}`);
+  println(c.gray("RETRIED: Apple Ads / organic answers that came only after Apple's first call failed (404: not ready yet). Compare ADS with Apple Ads tap installs (adsflare)."));
+}
+
 export const attribution: Command = {
   name: "attribution",
-  args: "[names [list | import <file|->]]",
+  args: "[names [list | import <file|->] | health <app> | install <app> <install-id>]",
   summary: "Apple Ads revenue (RevflareKit attribution) by campaign, ad group or keyword: revenue, installs, payers, revenue per install; names.",
   description:
     "Revenue of installs Apple attributed to Apple Ads, from RevflareKit in the app, with campaign / ad group / keyword names\n" +
@@ -203,7 +296,11 @@ export const attribution: Command = {
     "attributed to Apple Ads. Apple's test attribution (AdServices test payload), sandbox / Xcode builds and test devices are\n" +
     "left out unless --include-test. --json prints the aggregated groups; --raw the API's per-day rows.\n" +
     "names: list the stored names; names import <file|->: CSV / TSV lines kind,id,name (kind: campaign, adgroup, keyword) or\n" +
-    "JSON [{ kind, id, name }]; an empty name removes one. Only changed names are written.",
+    "JSON [{ kind, id, name }]; an empty name removes one. Only changed names are written.\n" +
+    "health <app>: per day (first report, UTC) and install country: installs, token sent, Apple Ads, organic (Apple said\n" +
+    "not attributed), pending, failed, no token, and error reasons (default 14 days, --country to filter).\n" +
+    "install <app> <install-id>: one install's state (status, Apple's answer, token sent, attempts, error, resolved at, claim /\n" +
+    "conversion type, Apple country, campaign / ad group / keyword).",
   options: {
     ...RANGE_OPTIONS,
     by: { type: "string", short: "b", arg: "<campaign|adgroup|keyword>", description: "Group rows by (default campaign)" },
@@ -211,6 +308,7 @@ export const attribution: Command = {
     ...CURRENCY_OPTION,
     "include-test": { type: "boolean", description: "Count test data (test attribution, sandbox / Xcode builds, test devices), flagged" },
     raw: { type: "boolean", description: "With --json: the API response (per day, app, campaign, ad group, keyword)" },
+    country: { type: "string", arg: "<CC>", description: "health: only this install country" },
   },
   max: 3,
   examples: [
@@ -220,10 +318,14 @@ export const attribution: Command = {
     "revflare attribution --include-test",
     "revflare attribution names",
     "revflare attribution names import names.csv",
+    "revflare attribution health com.example.app --range 10d --country US",
+    "revflare attribution install com.example.app 2f1c0e6a-0000-4000-8000-000000000000",
   ],
   async run(ctx, { values, positionals }) {
     if (positionals.length) {
-      if (positionals[0] !== "names") throw new UsageError(`Unknown subcommand "${positionals[0]}": use revflare attribution [names [list | import <file|->]]`);
+      if (positionals[0] === "health") return healthCommand(ctx, positionals, values);
+      if (positionals[0] === "install") return installCommand(ctx, positionals);
+      if (positionals[0] !== "names") throw new UsageError(`Unknown subcommand "${positionals[0]}": use revflare attribution [names | health <app> | install <app> <install-id>]`);
       return namesCommand(ctx, positionals);
     }
     const byFlag = str(values.by) ?? "campaign";

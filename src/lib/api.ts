@@ -20,6 +20,7 @@ import type {
   App,
   AtRisk,
   AttributedRevenue,
+  AttributionHealth,
   AuthStatus,
   Breakdown,
   Chart,
@@ -426,6 +427,7 @@ export const api = {
   forecast: (s: Scope, days = 30) => get<Forecast>(`/forecast${qs({ apps: s.apps, days })}`),
   projection: (s: Scope) => get<Projection>(`/projection${qs({ apps: s.apps })}`),
   cohorts: (s: Scope, months = 12) => get<Cohorts>(`/cohorts${qs({ apps: s.apps, months })}`),
+  attributionHealth: (appId: string, from: string, to: string) => get<AttributionHealth>(`/apps/${encodeURIComponent(appId)}/attribution/health${qs({ from, to })}`),
   attributed: (s: Scope & { includeTest?: boolean }) => get<AttributedRevenue>(`/revenue/attributed${qs({ ...s, includeTest: s.includeTest ? "true" : undefined })}`),
   adsNames: {
     list: () => get<AdsNames>("/attribution/names"),
