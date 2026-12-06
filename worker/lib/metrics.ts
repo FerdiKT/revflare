@@ -28,6 +28,7 @@ import type {
   Subscription,
   Transaction,
 } from "../../shared/types";
+import { installAttributions } from "./install-attribution";
 import { customerAttribution, toAdsAttribution, TX_ATTRIBUTION_COLUMNS, TX_ATTRIBUTION_JOINS, TX_INSTALL_JOINS, TX_SOURCE_SQL, type AttributionCols } from "./ads-names";
 import { defineDbFunction, type Db } from "./db";
 import { computeGoals, PAST_VERSION_KEY } from "./goals";
@@ -1293,6 +1294,7 @@ export const customer = defineDbFunction("customer", async (db, args: Scope & { 
   if (activity?.lastEventAt) seen.push({ at: activity.lastEventAt, source: "app" });
   const last = seen.reduce<(typeof seen)[number] | null>((m, x) => (!m || x.at > m.at ? x : m), null);
   // Nothing the user did is known (e.g. imported renewals only): the first time they were seen.
+  const installOrder = [...installIds].sort((a, b) => (installs.find((i) => i.installId === b)?.lastActiveAt ?? 0) - (installs.find((i) => i.installId === a)?.lastActiveAt ?? 0));
   return {
     id: c.id,
     appId: c.app_id,
@@ -1315,7 +1317,8 @@ export const customer = defineDbFunction("customer", async (db, args: Scope & { 
     transactions,
     attribution: await customerAttribution(db, c.id),
     events,
-    installIds: [...installIds].sort((a, b) => (installs.find((i) => i.installId === b)?.lastActiveAt ?? 0) - (installs.find((i) => i.installId === a)?.lastActiveAt ?? 0)),
+    installIds: installOrder,
+    installs: await installAttributions(db, c.app_id, installOrder),
     activity,
   };
 });

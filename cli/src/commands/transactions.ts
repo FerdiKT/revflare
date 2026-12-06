@@ -2,6 +2,7 @@ import { list, str } from "../args.js";
 import type { Command, Ctx } from "../context.js";
 import { UsageError } from "../errors.js";
 import { c, eprintln, fmtDate, fmtDuration, fmtMoney, fmtStatus, fmtWhen, println, printJson, table } from "../format.js";
+import { installLine } from "./attribution.js";
 import { QUICK_ACTION_MS, type AdsAttribution, type Customer, type Page, type Subscription, type Transaction, type TransactionKind } from "../types.js";
 
 const named = (id: string | null, name: string | null) => (id ? (name ? `${name} (${id})` : `#${id}`) : null);
@@ -211,6 +212,7 @@ export const customer: Command = {
       const label = a.source === "apple_ads" ? `${a.test ? "Apple Ads (test attribution)" : "Apple Ads"}${path ? `  ${path}` : ""}` : a.source === "organic" ? "Organic" : a.source === "google_ads" ? "Google Ads (install referrer gclid)" : a.source === "referral" ? "Referral (install referrer utm_source)" : c.gray("Unknown (no RevflareKit install linked)");
       println(`${c.gray("Acquisition".padEnd(14))}${label}`);
     }
+    for (const i of cu.installs ?? []) println(`${c.gray("Install".padEnd(14))}${installLine(i)}`);
     if (cu.activity?.sessions.length) {
       const a = cu.activity;
       println("", `${c.bold("Recent activity")} ${c.gray(a.source === "events" ? "(every event, latest sessions first)" : "(key events only: set up event queries for app opens and screens)")}`);
