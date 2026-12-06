@@ -48,7 +48,7 @@ async function activityCommand(ctx: Parameters<Command["run"]>[0], appSel: strin
     println("", `${c.bold(r.order === "first" ? "First sessions" : "Latest sessions")} ${c.gray(act.source === "events" ? "(every event)" : "(key events only)")}`);
     for (const s of act.sessions) {
       const meta = [fmtDuration(Math.max(0, s.endedAt - s.startedAt)), s.appVersion ? `v${s.appVersion}` : null, s.environment && s.environment !== "production" ? s.environment : null].filter(Boolean).join(" · ");
-      println(`${c.gray(fmtWhen(s.startedAt).padEnd(20))}${c.gray(meta)}`);
+      println(`${c.gray(fmtWhen(s.startedAt))}  ${c.gray(meta)}`);
       for (const e of s.events) println(`  ${c.gray(`+${fmtDuration(Math.max(0, e.ts - s.startedAt))}`.padEnd(9))}${e.name}${e.detail ? c.gray(` (${e.detail})`) : ""}${e.count > 1 ? c.gray(` ×${e.count}`) : ""}`);
     }
   }

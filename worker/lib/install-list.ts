@@ -212,7 +212,8 @@ export const listInstalls = defineDbFunction("listInstalls", async (db, args: In
   }
   if (scanned < candidates.length || truncated) truncated = true;
   if (eventSource === "sampled") notes.push(`"${args.event}" is not a stored key event for this range: installs come from Analytics Engine (sampled at high volume, kept 90 days); some installs may be missing.`);
-  notes.push("Key-event counts and experiment arms come from the stored key events (kept per the app's retention, 180 days by default); installs without RevflareKit attribution reports are not listed.");
+  notes.push("Key-event counts and experiment arms come from the stored key events (kept per the app's retention, 180 days by default); purchases count when linked to the install (production).");
+  if (!args.event) notes.push("By install date only installs that sent a RevflareKit attribution report are listed.");
   if (truncated) notes.push(`Stopped after ${scanned} installs: narrow the range or filters to see more.`);
   return {
     appId: args.appId,
