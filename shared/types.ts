@@ -1166,6 +1166,68 @@ export interface InstallAttribution {
   test: boolean;
 }
 
+/** Purchase state of an install (its linked App Store / Play purchases): none, trial only, paid, or every paid purchase refunded. */
+export const INSTALL_PURCHASE_STATES = ["none", "trial", "paid", "refunded"] as const;
+export type InstallPurchaseState = (typeof INSTALL_PURCHASE_STATES)[number];
+
+/** One row of GET /apps/:id/installs (docs/api.md#installs). */
+export interface InstallListItem {
+  installId: string;
+  /** When the install first reported to Revflare (ms). */
+  firstSeenAt: number;
+  source: InstallSource;
+  /** Apple Ads ids and names (apple_ads installs only). */
+  campaignId: string | null;
+  campaignName: string | null;
+  adGroupId: string | null;
+  adGroupName: string | null;
+  keywordId: string | null;
+  keywordName: string | null;
+  /** Country of the install's first report, else Apple's (attributed installs). */
+  country: string | null;
+  appVersion: string | null;
+  environment: string | null;
+  /** Experiment arms the install was exposed to ("<experiment id>:<variant>", from experiment_exposure). */
+  variants: string[];
+  purchase: InstallPurchaseState;
+  customerId: string | null;
+  /** Key events of the install by name (exact, all time within retention): first_open, paywall_view, purchase_start... */
+  events: Record<string, number>;
+  /** With `event`: the install's first / last time of that event in the range and how many times. */
+  matched: { first: number; last: number; count: number } | null;
+}
+
+/** GET /apps/:id/installs: installs of an app by install date (or by the time of `event`), newest first. */
+export interface InstallList {
+  appId: string;
+  from: string;
+  to: string;
+  /** "install": the range is the install's first report; "event": the time of `event`. */
+  basis: "install" | "event";
+  event: string | null;
+  filters: { source: InstallSource | null; country: string | null; variant: string | null; purchase: InstallPurchaseState | "any" | null; includeTest: boolean };
+  /** "exact": key events stored in the database; "sampled": Analytics Engine (the event is not a key event, or not covered). */
+  eventSource: EventSource | null;
+  items: InstallListItem[];
+  /** Installs examined (before the filters that need per-install reads) and whether more exist than were examined / returned. */
+  scanned: number;
+  truncated: boolean;
+  /** Limits of the data in words (retention, sampling). */
+  notes: string[];
+}
+
+/** GET /apps/:id/installs/:installId/activity: one install's sessions (first ones by default), its attribution and purchase state. */
+export interface InstallActivity {
+  appId: string;
+  installId: string;
+  order: "first" | "latest";
+  attribution: InstallAttribution | null;
+  purchase: InstallPurchaseState;
+  customerId: string | null;
+  activity: CustomerActivity | null;
+  notes: string[];
+}
+
 /** One day × country of GET /apps/:id/attribution/health (installs counted on the day they first reported, UTC). */
 export interface AttributionHealthRow {
   date: string;

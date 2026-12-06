@@ -4,6 +4,7 @@ import { acquisition, acquisitionCampaigns, acquisitionImport, acquisitionReques
 import { adminOverview, adminUsers, adminWorkspaces } from "./commands/admin.js";
 import { app, apps } from "./commands/apps.js";
 import { attribution, sdkKey } from "./commands/attribution.js";
+import { installs } from "./commands/installs.js";
 import { ltv } from "./commands/ltv.js";
 import { login, logout, mcp, version, whoami } from "./commands/auth.js";
 import { importApple, importFx, importRevenuecat, importSalesReports } from "./commands/imports.js";
@@ -53,6 +54,7 @@ export const COMMANDS: Command[] = [
   projection,
   cohorts,
   attribution,
+  installs,
   ltv,
   sdkKey,
   meta,
@@ -104,7 +106,7 @@ const GROUPS: Array<[string, string[]]> = [
   ["Revenue", ["overview", "insights", "apps", "app", "chart", "breakdown", "mrr-movement", "revenue-daily"]],
   ["Google Play (Android)", ["google-play"]],
   ["Polar (web)", ["polar"]],
-  ["Customers & sales", ["transactions", "customer", "at-risk", "forecast", "projection", "cohorts"]],
+  ["Customers & sales", ["transactions", "customer", "installs", "at-risk", "forecast", "projection", "cohorts"]],
   ["Apple Ads", ["attribution", "ltv", "sdk-key"]],
   ["Meta Ads", ["meta"]],
   ["Paywalls & remote config", ["offerings", "entitlements", "config", "experiments"]],

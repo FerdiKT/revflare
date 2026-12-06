@@ -64,6 +64,8 @@ revflare goals add --target N [--name T] [--metric revenue|proceeds|mrr|new_subs
 revflare goals edit <id> [same options] [--all-apps] [--no-notify] | goals archive <id...> [--undo] | goals reorder <id...> | goals rm <id...>   # need manage
 revflare attribution [--range 28d] [--app X] [--by campaign|adgroup|keyword] [--include-test]   # Apple Ads revenue (RevflareKit), with names
 revflare attribution names [list | import <file|->]   # Apple Ads names (CSV / TSV kind,id,name or JSON; import needs manage)
+revflare installs <app> [--range 14d | --from D --to D] [--event purchase_start] [--source apple_ads|organic] [--country US] [--variant <arm>] [--no-purchase | --purchase none|trial|paid|refunded|any] [--limit 50]   # installs one by one (newest first): source, campaign / keyword, country, version, experiment arms, purchase, key-event counts; --event = installs that sent it in the range
+revflare installs <app> <install-id> [--latest]   # one install's first sessions (every event in order), attribution, purchase: no customer id needed
 revflare attribution health <app> [--range 14d | --from D --to D] [--country US]   # per day × country: installs, token sent, Apple Ads, organic (Apple said no), retried, pending, failed (no token), error reasons
 revflare attribution install <app> <install-id>    # one install: status pending/resolved/failed, Apple attributed true/false, token sent, attempts, error, resolved at, claim / conversion type, Apple country, campaign ids
 revflare ltv [--app X] [--by source|campaign|adgroup|keyword|country] [--cohort week] [--range 12m] [--proceeds]   # LTV per install cohort: D0/D7/D30/D90/D180 per install
@@ -368,6 +370,7 @@ Question → command:
   --cancellations`. Per customer: `customer <id>` (Install→buy, Buy→cancel, Quick lines). Install times need
   RevflareKit; without it only the cancellation side is known.
 - "Which Apple Ads campaigns / keywords make money?" → `attribution --range 90d --by campaign|keyword --json`.
+- "Where do users who start a purchase give up?" / "follow non-buyers one by one" → `installs <app> --event purchase_start --no-purchase --range 14d --json` (who, from where, which price arm), then `installs <app> <install-id>` for each (first session, every event in order: paywall → purchase_start → purchase_cancel...). Key events are exact (180 days by default); other events come from Analytics Engine (90 days, sampled at high volume): the `notes` say which.
 - "Did this sale really come from an ad?" / "Apple Ads counts more installs than Revflare" → `customer <id>` (each install's status, Apple's answer, attempts, error) and `attribution health <app> --from D --to D --json` next to Apple Ads tap installs per day and country (`adsflare`): ADS below tap installs = ad installs Revflare could not attribute (Apple said organic, failed 404 / expired, no token, or redownloads on a device that already had an install id).
 - "Which recent sales came from Apple Ads? / where did this customer come from?" → `transactions --source apple_ads` /
   `customer <id>` (Acquisition line).

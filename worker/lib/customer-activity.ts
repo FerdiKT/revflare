@@ -46,11 +46,14 @@ export function eventDetail(e: Pick<RawActivityEvent, "placement" | "offering" |
   return parts.length ? parts.join(" · ") : null;
 }
 
+/** "latest": the newest sessions (customer view); "first": the install's first sessions, oldest first (install view). */
+export type ActivityOrder = "latest" | "first";
+
 /**
  * Groups events (any order) into sessions: by session id, else by install and 30-minute gaps. Sessions newest first,
  * events oldest first; consecutive repeats (same name and detail) are folded with a count.
  */
-export function groupActivity(raw: RawActivityEvent[], source: CustomerActivity["source"], now: number, truncatedRead = false): CustomerActivity {
+export function groupActivity(raw: RawActivityEvent[], source: CustomerActivity["source"], now: number, truncatedRead = false, order: ActivityOrder = "latest"): CustomerActivity {
   const events = raw.filter((e) => e.name && Number.isFinite(e.ts) && e.ts > 0).map((e) => ({ ...e, ts: Math.min(e.ts, now) }));
   events.sort((a, b) => a.ts - b.ts);
   const groups: { key: string; events: RawActivityEvent[] }[] = [];
@@ -98,7 +101,8 @@ export function groupActivity(raw: RawActivityEvent[], source: CustomerActivity[
       events: kept,
     };
   });
-  sessions.sort((a, b) => b.endedAt - a.endedAt);
+  if (order === "first") sessions.sort((a, b) => a.startedAt - b.startedAt);
+  else sessions.sort((a, b) => b.endedAt - a.endedAt);
   return {
     source,
     lastEventAt: events.length ? events[events.length - 1].ts : null,
@@ -108,7 +112,7 @@ export function groupActivity(raw: RawActivityEvent[], source: CustomerActivity[
 }
 
 /** The installs' latest events from the database's exact key events (bounded: ACTIVITY_EVENTS per install). */
-export async function keyEventActivity(db: Db, appId: string, installIds: string[], now: number): Promise<CustomerActivity | null> {
+export async function keyEventActivity(db: Db, appId: string, installIds: string[], now: number, order: ActivityOrder = "latest"): Promise<CustomerActivity | null> {
   if (!installIds.length) return null;
   const raw: RawActivityEvent[] = [];
   let truncated = false;
@@ -116,7 +120,7 @@ export async function keyEventActivity(db: Db, appId: string, installIds: string
     const { results } = await db
       .prepare(
         `SELECT name, ts, session_id, install_id, app_version, environment, placement, offering, product, step, screen
-         FROM app_events WHERE app_id = ? AND install_id = ? ORDER BY ts DESC LIMIT ?`,
+         FROM app_events WHERE app_id = ? AND install_id = ? ORDER BY ts ${order === "first" ? "ASC" : "DESC"} LIMIT ?`,
       )
       .bind(appId, id, ACTIVITY_EVENTS)
       .all<{ name: string; ts: number; session_id: string; install_id: string; app_version: string; environment: string; placement: string; offering: string; product: string; step: string; screen: string }>();
@@ -136,12 +140,12 @@ export async function keyEventActivity(db: Db, appId: string, installIds: string
         screen: r.screen,
       });
   }
-  raw.sort((a, b) => b.ts - a.ts);
-  return groupActivity(raw.slice(0, ACTIVITY_EVENTS), "key_events", now, truncated || raw.length > ACTIVITY_EVENTS);
+  raw.sort((a, b) => (order === "first" ? a.ts - b.ts : b.ts - a.ts));
+  return groupActivity(raw.slice(0, ACTIVITY_EVENTS), "key_events", now, truncated || raw.length > ACTIVITY_EVENTS, order);
 }
 
 /** SQL of the installs' latest events (all environments: this is one customer's own devices). */
-export function activitySql(dataset: string, appId: string, installIds: string[], now: number): string {
+export function activitySql(dataset: string, appId: string, installIds: string[], now: number, order: ActivityOrder = "latest"): string {
   // Rounded to 5 minutes so repeated views hit the query cache.
   const to = Math.ceil(now / 300_000) * 300_000 + 300_000;
   const ids = installIds.map((id) => sqlString(id, INSTALL_RE)).join(", ");
@@ -150,7 +154,7 @@ export function activitySql(dataset: string, appId: string, installIds: string[]
     `SELECT ${c.name} AS name, ${c.ts} AS ts, ${c.session} AS session, ${c.install} AS install, ${c.appVersion} AS app_version, ${c.environment} AS environment, ` +
     `${c.placement} AS placement, ${c.offering} AS offering, ${c.product} AS product, ${c.step} AS step, ${c.screen} AS screen ` +
     `FROM ${dataset} WHERE ${appScope(appId, to - ACTIVITY_DAYS * DAY, to, { includeTest: true })} AND ${c.install} IN (${ids}) ` +
-    `ORDER BY ts DESC LIMIT ${sqlInt(ACTIVITY_EVENTS)}`
+    `ORDER BY ts ${order === "first" ? "ASC" : "DESC"} LIMIT ${sqlInt(ACTIVITY_EVENTS)}`
   );
 }
 
@@ -158,12 +162,12 @@ export function activitySql(dataset: string, appId: string, installIds: string[]
  * Every recent event of the installs (Analytics Engine). null when event queries are not configured or the query
  * failed: the caller keeps the key-event activity.
  */
-export async function analyticsActivity(env: Env, appId: string, installIds: string[], now: number): Promise<CustomerActivity | null> {
+export async function analyticsActivity(env: Env, appId: string, installIds: string[], now: number, order: ActivityOrder = "latest"): Promise<CustomerActivity | null> {
   const ids = installIds.filter((id) => INSTALL_RE.test(id));
   if (!ids.length || !analyticsMissing(env).query) return null;
   try {
     // The isolate's 5-minute cache only (no Cache API copy): customer views are occasional and must show fresh activity.
-    const rows = await runSql(env, activitySql(datasetName(env), appId, ids, now));
+    const rows = await runSql(env, activitySql(datasetName(env), appId, ids, now, order));
     const raw: RawActivityEvent[] = rows.map((r) => ({
       name: String(r.name ?? ""),
       ts: num(r.ts),
@@ -178,7 +182,7 @@ export async function analyticsActivity(env: Env, appId: string, installIds: str
       screen: String(r.screen ?? ""),
     }));
     if (!raw.length) return null;
-    return groupActivity(raw, "events", now, raw.length >= ACTIVITY_EVENTS);
+    return groupActivity(raw, "events", now, raw.length >= ACTIVITY_EVENTS, order);
   } catch (err) {
     if (err instanceof AnalyticsError) {
       console.warn(JSON.stringify({ event: "customer_activity_failed", app: appId, error: err.message }));
