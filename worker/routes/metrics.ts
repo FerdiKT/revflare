@@ -2,12 +2,14 @@
 import { analyticsActivity } from "../lib/customer-activity";
 import { alertExperimentId, alertFunnelId } from "../lib/alert-store";
 import { Hono, type Context } from "hono";
-import { INSTALL_SOURCES, LTV_DIMENSIONS, METRICS, type Alert, type Insights, type Interval, type LtvCohortUnit, type LtvDimension, type Metric } from "../../shared/types";
+import { EVENT_NAME_RE, INSTALL_PURCHASE_STATES, INSTALL_SOURCES, LTV_DIMENSIONS, METRICS, type Alert, type InstallActivity, type InstallSource, type Insights, type Interval, type LtvCohortUnit, type LtvDimension, type Metric } from "../../shared/types";
 import { reconciliation } from "../apple/sales";
 import { listAdsNames, parseAdsNames, putAdsNames } from "../lib/ads-names";
 import { attributedRevenue } from "../lib/attribution";
 import { attributionHealth, HEALTH_MAX_DAYS, installAttribution } from "../lib/install-attribution";
-import { isInstallSource } from "../lib/test-data";
+import { installActivity, INSTALL_LIST_MAX_DAYS, listInstalls, SCAN_MAX as INSTALL_SCAN_MAX, type InstallListArgs } from "../lib/install-list";
+import { AnalyticsError, datasetName, num, runSql, stepSql } from "../lib/wae";
+import { appTestInstalls as appTestInstallIds, isInstallSource } from "../lib/test-data";
 import { ltv, ltvSummary } from "../lib/ltv";
 import { requirePermission, wsId, type AppEnv } from "../lib/auth";
 import { atRisk, breakdown, bumpDataVersion, chart, cohorts, customer, forecast, goalsList, mrrMovement, overview, transactions, type Scope } from "../lib/metrics";
@@ -389,6 +391,78 @@ metricRoutes.get("/apps/:id/attribution/health", read, async (c) => {
   const { from, to } = range(c, 14);
   if (dayStart(to) - dayStart(from) >= HEALTH_MAX_DAYS * 86_400_000) return c.json({ error: `At most ${HEALTH_MAX_DAYS} days` }, 400);
   return c.json(await attributionHealth(c.env, { workspaceId: wsId(c), appId, from, to }));
+});
+
+/**
+ * Installs of an app, newest first (docs/api.md#installs): by first report in the range, or with `event` by the time of
+ * that event. Filters: source, country, variant (experiment arm), purchase (none | trial | paid | refunded | any),
+ * includeTest; limit (≤ 500).
+ */
+metricRoutes.get("/apps/:id/installs", read, async (c) => {
+  const appId = await ownApp(c);
+  if (!appId) return c.json({ error: "Not found" }, 404);
+  const { from, to } = range(c, 14);
+  if (dayStart(to) - dayStart(from) >= INSTALL_LIST_MAX_DAYS * 86_400_000) return c.json({ error: `At most ${INSTALL_LIST_MAX_DAYS} days` }, 400);
+  const event = c.req.query("event")?.trim() || null;
+  if (event && !EVENT_NAME_RE.test(event)) return c.json({ error: "Invalid event name" }, 400);
+  const source = c.req.query("source") || null;
+  if (source && !isInstallSource(source)) return c.json({ error: `source must be one of: ${INSTALL_SOURCES.join(", ")}` }, 400);
+  const country = c.req.query("country")?.trim().toUpperCase() || null;
+  if (country && !/^[A-Z]{2}$/.test(country)) return c.json({ error: "country must be a 2-letter code" }, 400);
+  const variant = c.req.query("variant")?.trim() || null;
+  if (variant && !/^[A-Za-z0-9_.:-]{1,100}$/.test(variant)) return c.json({ error: "Invalid variant" }, 400);
+  const purchase = (c.req.query("purchase") || null) as InstallListArgs["purchase"];
+  if (purchase && purchase !== "any" && !(INSTALL_PURCHASE_STATES as readonly string[]).includes(purchase))
+    return c.json({ error: `purchase must be one of: ${INSTALL_PURCHASE_STATES.join(", ")}, any` }, 400);
+  const includeTest = c.req.query("includeTest") === "true" || c.req.query("includeTest") === "1";
+  const args: InstallListArgs = { workspaceId: wsId(c), appId, from, to, event, source: source as InstallSource | null, country, variant, purchase, includeTest, limit: Number(c.req.query("limit")) || 50 };
+  let r = await listInstalls(c.env, args);
+  if ("needsSampled" in r) {
+    // Not a stored key event (or not covered for the range): the installs that sent it, from Analytics Engine.
+    const t0 = dayStart(from);
+    const t1 = dayStart(addDays(to, 1));
+    let rows;
+    try {
+      const testDevices = includeTest ? [] : await appTestInstallIds(c.var.db, appId);
+      rows = await runSql(c.env, stepSql(datasetName(c.env), { appId, name: event!, fromMs: t0, toMs: t1, limit: INSTALL_SCAN_MAX + 1, test: { includeTest, excludedInstalls: testDevices } }), { origin: new URL(c.req.url).origin });
+    } catch (err) {
+      if (err instanceof AnalyticsError) return c.json({ error: `${r.note ?? `"${event}" is not a stored key event`}; Analytics Engine: ${err.message}`, code: err.code }, err.status);
+      throw err;
+    }
+    const candidates = rows
+      .map((x) => ({ install: String(x.install ?? ""), first: num(x.first), last: num(x.last), n: num(x.n) }))
+      .filter((x) => x.install)
+      .sort((a, b) => b.last - a.last);
+    const note = r.note;
+    const sampled = await listInstalls(c.env, { ...args, candidates: candidates.slice(0, INSTALL_SCAN_MAX), candidatesTruncated: candidates.length > INSTALL_SCAN_MAX });
+    if ("needsSampled" in sampled) return c.json({ error: "Unexpected state" }, 500);
+    if (note) sampled.notes.unshift(note);
+    r = sampled;
+  }
+  return c.json(r);
+});
+
+/**
+ * One install's sessions (order=first: its first sessions, oldest first, default; latest: the newest), with its
+ * attribution and purchase state. Every event from Analytics Engine (90 days) when event queries are configured, else
+ * the stored key events.
+ */
+metricRoutes.get("/apps/:id/installs/:installId/activity", read, async (c) => {
+  const appId = await ownApp(c);
+  if (!appId) return c.json({ error: "Not found" }, 404);
+  const installId = c.req.param("installId").toLowerCase();
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(installId)) return c.json({ error: "installId must be a UUID" }, 400);
+  const order = c.req.query("order") === "latest" ? "latest" : "first";
+  const r = await installActivity(c.env, { appId, installId, order });
+  const full = await analyticsActivity(c.env, appId, [installId], Date.now(), order);
+  if (!r && !full) return c.json({ error: "No such install" }, 404);
+  const out: InstallActivity = r ?? { appId, installId, order, attribution: null, purchase: "none", customerId: null, activity: null, notes: [] };
+  if (full) out.activity = full;
+  if (out.activity?.source === "key_events")
+    out.notes.push("Key events only (first_open, paywall_*, purchase_*, onboarding_*, experiment_exposure and the app's patterns): every event needs Analytics Engine queries (CF_ACCOUNT_ID, CF_ANALYTICS_TOKEN).");
+  else if (out.activity) out.notes.push("Every event from Analytics Engine (kept 90 days; sampled only at very high volume).");
+  if (out.activity?.truncated) out.notes.push("More sessions or events exist than shown (at most 8 sessions, 300 events, 40 events per session).");
+  return c.json(out);
 });
 
 /** One RevflareKit install's attribution state (status, Apple's answer, attempts, error, token sent...). */

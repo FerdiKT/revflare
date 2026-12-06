@@ -159,6 +159,37 @@ export function mcpRoutes(api: { fetch: (req: Request, env: Env, ctx: ExecutionC
       inputSchema: { type: "object", properties: { app: { type: "string", description: "App id" }, installId: { type: "string" } }, required: ["app", "installId"] },
       run: (c, a) => call(c, "GET", `/apps/${seg(a.app)}/installs/${seg(a.installId)}`),
     },
+    list_installs: {
+      description:
+        "An app's RevflareKit installs one by one, newest first: by first report in the range (default 14 days, at most 92), or with event the installs that sent that event in the range (e.g. purchase_start, purchase_cancel, paywall_view). " +
+        "Each row: installId, firstSeenAt, source (apple_ads, organic, unknown...), campaign / ad group / keyword ids and names, country, appVersion, variants (experiment arms '<experiment>:<variant>'), purchase (none | trial | paid | refunded, production purchases linked to the install), customerId, events (key-event counts by name), matched (first / last / count of event). " +
+        "Filters: source, country, variant (arm or experiment:arm), purchase (none | trial | paid | refunded | any), includeTest; limit (default 50, ≤ 500). eventSource exact = stored key events (first_open, paywall_*, purchase_*, onboarding_*, experiment_exposure, the app's patterns; app retention, 180 days by default); sampled = Analytics Engine (90 days). notes state the data limits. Follow one install with get_install_activity.",
+      inputSchema: {
+        type: "object",
+        properties: {
+          app: { type: "string", description: "App id" },
+          range: rangeProps.range,
+          from: rangeProps.from,
+          to: rangeProps.to,
+          event: { type: "string", description: "Installs that sent this event in the range" },
+          source: { type: "string", enum: ["apple_ads", "google_ads", "referral", "organic", "unknown"] },
+          country: { type: "string", description: "2-letter install country" },
+          variant: { type: "string", description: "Experiment arm: <variant> or <experiment>:<variant>" },
+          purchase: { type: "string", enum: ["none", "trial", "paid", "refunded", "any"] },
+          includeTest: { type: "boolean" },
+          limit: { type: "number" },
+        },
+        required: ["app"],
+      },
+      run: (c, a) => call(c, "GET", `/apps/${seg(a.app)}/installs${query(a, ["range", "from", "to", "event", "source", "country", "variant", "purchase", "includeTest", "limit"])}`),
+    },
+    get_install_activity: {
+      description:
+        "One install's sessions with every event in order (no customer id needed): order first (default: its first sessions, oldest first) or latest. Also its attribution row and purchase state (none | trial | paid | refunded, customerId). " +
+        "activity.source events = every event from Analytics Engine (90 days); key_events = only the stored key events. At most 8 sessions, 300 events, 40 per session (repeats folded with a count); notes state the limits.",
+      inputSchema: { type: "object", properties: { app: { type: "string", description: "App id" }, installId: { type: "string" }, order: { type: "string", enum: ["first", "latest"] } }, required: ["app", "installId"] },
+      run: (c, a) => call(c, "GET", `/apps/${seg(a.app)}/installs/${seg(a.installId)}/activity${query(a, ["order"])}`),
+    },
     get_attribution_health: {
       description:
         "RevflareKit attribution health of one app per UTC day (first report) and install country: installs, tokenSent, attributed (Apple said true), notAttributed (false = organic), pending, failed, noToken and error reasons (HTTP 404, token expired, no token...), with totals. " +
