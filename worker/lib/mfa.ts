@@ -240,9 +240,9 @@ export type OtpResult = { ok: true; via: "none" | "totp" | "recovery" } | ({ ok:
 
 /**
  * Checks a code against the user's active factor: a TOTP code (accepted once per step) or an unused recovery code
- * (spent). Wrong codes count towards the per-user throttle. `{ok: true, via: "none"}` when the factor is off.
+ * (spent). Wrong codes count towards the per-user throttle and are logged once (login.mfa_fail during sign-in, else mfa.fail). `{ok: true, via: "none"}` when the factor is off.
  */
-export async function verifyOtp(c: Ctx, userId: string, code: unknown): Promise<OtpResult> {
+export async function verifyOtp(c: Ctx, userId: string, code: unknown, during?: "login" | "email_link"): Promise<OtpResult> {
   const env = c.env;
   const db = c.var.db;
   const row = await mfaRow(db, userId);
@@ -270,7 +270,8 @@ export async function verifyOtp(c: Ctx, userId: string, code: unknown): Promise<
     }
   }
   await recordFailure(db, userId);
-  await audit(c, "mfa.fail", userId);
+  // One log row per wrong code: sign-ins log login.mfa_fail, the rest mfa.fail.
+  await audit(c, during ? "login.mfa_fail" : "mfa.fail", userId, during === "email_link" ? { via: "email_link" } : undefined);
   return { ok: false, error: "Wrong two-step verification code", status: 401 };
 }
 

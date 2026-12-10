@@ -162,8 +162,10 @@ adminRoutes.delete("/users/:id/mfa", async (c) => {
   const db = c.var.db;
   const [target] = await listUsers(db, c.req.param("id"));
   if (!target) return c.json({ error: "User not found" }, 404);
+  // Your own factor goes off in Settings → Account with a code: a taken-over admin session cannot drop it here.
+  if (target.id === c.var.user.id) return c.json({ error: "Turn off your own two-step verification in Settings → Account (it asks for a code)" }, 403);
   await disableMfa(c, target.id, c.var.user.id);
-  if (target.id !== c.var.user.id) await db.batch(endSessionsStatements(db, target.id));
+  await db.batch(endSessionsStatements(db, target.id));
   const [user] = await listUsers(db, target.id);
   return c.json(user);
 });

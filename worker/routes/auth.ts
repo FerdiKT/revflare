@@ -133,9 +133,8 @@ async function checkLogin(c: Ctx, body: LoginBody): Promise<{ userId: string } |
   }
   if (user.status !== "active") return { error: "This account is disabled", status: 403 as const };
   // Two-step verification: the password alone does not sign in. Wrong codes have their own throttle.
-  const otp = await verifyOtp(c, user.id, body.otp);
+  const otp = await verifyOtp(c, user.id, body.otp, "login");
   if (!otp.ok) {
-    if (body.otp !== undefined && body.otp !== "") await audit(c, "login.mfa_fail", user.id, { reason: otp.error });
     const { error, ...extra } = mfaRequiredBody(otp);
     return { error, status: otp.status === 429 ? 429 : 401, extra };
   }
@@ -212,9 +211,8 @@ authRoutes.post("/magic-link/verify", async (c) => {
     .first<{ user_id: string }>();
   if (!pending) return invalid();
   if (await mfaEnabled(db, pending.user_id)) {
-    const otp = await verifyOtp(c, pending.user_id, body.otp);
+    const otp = await verifyOtp(c, pending.user_id, body.otp, "email_link");
     if (!otp.ok) {
-      if (body.otp !== undefined && body.otp !== "") await audit(c, "login.mfa_fail", pending.user_id, { reason: otp.error, via: "email_link" });
       return c.json(mfaRequiredBody(otp), otp.status === 429 ? 429 : 401);
     }
   }

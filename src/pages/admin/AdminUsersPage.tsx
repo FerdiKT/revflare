@@ -121,7 +121,7 @@ export function AdminUsersPage() {
                     >
                       <KeyRound className="size-4" />
                     </IconButton>
-                    {u.mfa && (
+                    {u.mfa && !self && (
                       <IconButton
                         label={`Turn off two-step verification for ${u.name}`}
                         onClick={async () => {
@@ -138,7 +138,6 @@ export function AdminUsersPage() {
                           try {
                             await api.admin.resetUserMfa(u.id);
                             invalidate("admin");
-                            if (self) invalidate("me");
                             toast.success("Two-step verification turned off");
                           } catch (err) {
                             toast.error(err);

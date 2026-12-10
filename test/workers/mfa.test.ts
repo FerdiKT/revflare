@@ -135,7 +135,10 @@ describe("two-step verification", () => {
     expect(bare.status).toBe(401);
     expect(bare.json).toMatchObject({ code: "mfa_required", mfaRequired: true });
     expect((await deviceLogin()).json.code).toBe("mfa_required");
+    const before = (await exec("SELECT COUNT(*) AS n FROM audit_log WHERE user_id = ? AND action IN ('login.mfa_fail', 'mfa.fail')", userId))[0].n;
     expect((await login({ otp: "123456" })).status).toBe(401);
+    // One log row per wrong code.
+    expect((await exec("SELECT action FROM audit_log WHERE user_id = ? AND action IN ('login.mfa_fail', 'mfa.fail') ORDER BY at DESC", userId)).length).toBe(before + 1);
     // Wrong password: still the plain error (no hint that a code exists).
     expect((await login({ password: "nope-nope", otp: "123456" })).json.code).toBeUndefined();
     const c = await code();
@@ -159,8 +162,10 @@ describe("two-step verification", () => {
     await exec("DELETE FROM settings WHERE key LIKE 'mfa_fail:%'");
   });
 
-  it("an instance admin can turn it off for the user", async () => {
+  it("an instance admin can turn it off for the user, not for themselves", async () => {
     const owner = await ownerClient();
+    const ownerId = (await call(owner, "/api/v1/me")).json.user.id;
+    expect((await call(owner, `/api/v1/admin/users/${ownerId}/mfa`, { method: "DELETE" })).status).toBe(403);
     const list = await call(owner, "/api/v1/admin/users");
     expect(list.json.items.find((u: any) => u.id === userId).mfa).toBe(true);
     const off = await call(owner, `/api/v1/admin/users/${userId}/mfa`, { method: "DELETE" });
