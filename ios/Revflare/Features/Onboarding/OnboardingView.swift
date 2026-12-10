@@ -7,13 +7,16 @@ struct OnboardingView: View {
     @State private var serverText = ""
     @State private var email = ""
     @State private var password = ""
+    /// Two-step verification: shown once the server answered `mfa_required` for this email and password.
+    @State private var otp = ""
+    @State private var needsCode = false
     @State private var working = false
     @State private var error: String?
     @State private var scanning = false
     @State private var showServer = true
     @FocusState private var focus: Field?
 
-    private enum Field { case server, email, password }
+    private enum Field { case server, email, password, otp }
 
     var body: some View {
         ScrollView {
@@ -91,6 +94,25 @@ struct OnboardingView: View {
                         .padding(14)
                         .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
 
+                    if needsCode {
+                        VStack(alignment: .leading, spacing: 6) {
+                            // Letters allowed: recovery codes look like abcde-fghij.
+                            TextField("Two-step code", text: $otp)
+                                .textContentType(.oneTimeCode)
+                                .textInputAutocapitalization(.never)
+                                .autocorrectionDisabled()
+                                .focused($focus, equals: .otp)
+                                .submitLabel(.go)
+                                .onSubmit { Task { await signIn() } }
+                                .padding(14)
+                                .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14))
+                                .accessibilityIdentifier("otpField")
+                            Text("The 6-digit code from your authenticator app, or one of your recovery codes.")
+                                .font(.footnote)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+
                     if let error {
                         Label(error, systemImage: "exclamationmark.circle.fill")
                             .font(.footnote)
@@ -109,7 +131,7 @@ struct OnboardingView: View {
                     }
                     .buttonStyle(.glass)
                     .controlSize(.large)
-                    .disabled(working || serverText.isEmpty || email.isEmpty || password.isEmpty)
+                    .disabled(working || serverText.isEmpty || email.isEmpty || password.isEmpty || (needsCode && otp.trimmingCharacters(in: .whitespaces).isEmpty))
                 }
             }
             .padding(.horizontal, 24)
@@ -155,8 +177,15 @@ struct OnboardingView: View {
         }
         working = true
         defer { working = false }
+        let code = otp.trimmingCharacters(in: .whitespaces)
         do {
-            try await model.signIn(server: server, email: email.trimmingCharacters(in: .whitespaces), password: password)
+            try await model.signIn(server: server, email: email.trimmingCharacters(in: .whitespaces), password: password, otp: needsCode && !code.isEmpty ? code : nil)
+        } catch let APIError.mfaRequired(message) {
+            // First answer: ask for the code (no error yet); afterwards the server's reason (wrong code, too many tries).
+            if needsCode, !code.isEmpty { self.error = message } else { self.error = nil }
+            needsCode = true
+            otp = ""
+            focus = .otp
         } catch {
             self.error = message(for: error)
         }

@@ -3,6 +3,9 @@ import Foundation
 enum APIError: LocalizedError, Equatable {
     case notSignedIn
     case unauthorized
+    /// `401 / 429 { code: "mfa_required" }`: password sign-in of an account with two-step verification needs a code
+    /// (or the code was wrong / too many wrong codes). `message` is the server's text.
+    case mfaRequired(message: String)
     case server(status: Int, message: String)
     /// `503 { code: "quota" }`: the server's Cloudflare Free plan database limit is used up until 00:00 UTC.
     case quota(message: String)
@@ -13,6 +16,7 @@ enum APIError: LocalizedError, Equatable {
         switch self {
         case .notSignedIn: String(localized: "You are not signed in.")
         case .unauthorized: String(localized: "Your session has expired. Please sign in again.")
+        case let .mfaRequired(message): message
         case let .server(_, message): message
         case let .quota(message): message
         case .invalidResponse: String(localized: "The server sent an unexpected response.")
@@ -97,6 +101,9 @@ struct APIClient: Sendable {
             throw APIError.network(error.localizedDescription)
         }
         guard let http = response as? HTTPURLResponse else { throw APIError.invalidResponse }
+        if http.statusCode == 401 || http.statusCode == 429, let body = try? Self.decoder.decode(ErrorBody.self, from: data), body.code == "mfa_required" {
+            throw APIError.mfaRequired(message: body.error ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode))
+        }
         if http.statusCode == 401 { throw APIError.unauthorized }
         guard (200..<300).contains(http.statusCode) else {
             let body = try? Self.decoder.decode(ErrorBody.self, from: data)
@@ -264,11 +271,12 @@ extension APIClient {
     func testPush(_ id: String) async throws { _ = try await send("POST", "/devices/\(id)/test", as: IgnoredResponse.self) }
 
     // Auth
-    struct DeviceLogin: Encodable { var email: String; var password: String; var deviceName: String }
+    /// `otp`: the two-step code (6 digits) or a recovery code, sent once the server answered `mfa_required`.
+    struct DeviceLogin: Encodable { var email: String; var password: String; var otp: String?; var deviceName: String }
     struct PairLogin: Encodable { var code: String; var deviceName: String }
 
-    func signIn(email: String, password: String, deviceName: String) async throws -> DeviceTokenResponse {
-        try await send("POST", "/auth/device", body: DeviceLogin(email: email, password: password, deviceName: deviceName))
+    func signIn(email: String, password: String, otp: String? = nil, deviceName: String) async throws -> DeviceTokenResponse {
+        try await send("POST", "/auth/device", body: DeviceLogin(email: email, password: password, otp: otp, deviceName: deviceName))
     }
 
     func pair(code: String, deviceName: String) async throws -> DeviceTokenResponse {

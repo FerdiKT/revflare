@@ -122,9 +122,9 @@ final class AppModel {
 
     // MARK: Session
 
-    func signIn(server: URL, email: String, password: String) async throws {
+    func signIn(server: URL, email: String, password: String, otp: String? = nil) async throws {
         let api = APIClient(server: server)
-        let r = try await api.signIn(email: email, password: password, deviceName: Self.deviceName)
+        let r = try await api.signIn(email: email, password: password, otp: otp, deviceName: Self.deviceName)
         completeSignIn(server: server, response: r)
     }
 
