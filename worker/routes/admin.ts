@@ -18,6 +18,8 @@ import { MAGIC_LINK_SETTING, emailConfigured, sendError, sender, testEmail } fro
 import { baseUrl, getSetting, setSetting } from "../lib/settings";
 import { MANUAL_CHECK_INTERVAL, checkForUpdatesNow, readStoredUpdate, updateCheckEnabled, updateStatus } from "../lib/updates";
 import { newId, now, randomToken, sha256Hex } from "../lib/util";
+import { listAudit } from "../lib/audit";
+import { disableMfa } from "../lib/mfa";
 import { normalizeEmail, normalizeName } from "./auth";
 
 export const adminRoutes = new Hono<AppEnv>();
@@ -45,13 +47,19 @@ interface UserRow {
   status: UserStatus;
   created_at: number;
   last_login_at: number | null;
+  mfa: number;
 }
 
 async function listUsers(db: Db, id?: string): Promise<AdminUser[]> {
   const where = id ? "WHERE u.id = ?" : "";
   const binds = id ? [id] : [];
   const [users, members] = await db.batch<any>([
-    db.prepare(`SELECT u.id, u.name, u.email, u.is_admin, u.status, u.created_at, u.last_login_at FROM users u ${where} ORDER BY u.created_at`).bind(...binds),
+    db
+      .prepare(
+        `SELECT u.id, u.name, u.email, u.is_admin, u.status, u.created_at, u.last_login_at,
+           EXISTS (SELECT 1 FROM user_mfa f WHERE f.user_id = u.id AND f.status = 'active') AS mfa FROM users u ${where} ORDER BY u.created_at`,
+      )
+      .bind(...binds),
     db
       .prepare(
         `SELECT m.user_id, w.id, w.name, m.role FROM workspace_members m JOIN workspaces w ON w.id = m.workspace_id
@@ -73,6 +81,7 @@ async function listUsers(db: Db, id?: string): Promise<AdminUser[]> {
     status: u.status === "disabled" ? "disabled" : "active",
     createdAt: u.created_at,
     lastLoginAt: u.last_login_at,
+    mfa: !!u.mfa,
     workspaces: byUser.get(u.id) ?? [],
   }));
 }
@@ -143,6 +152,30 @@ adminRoutes.patch("/users/:id", async (c) => {
   }
   const [user] = await listUsers(db, target.id);
   return c.json(password ? { ...user, password } : user);
+});
+
+/**
+ * Turns off a user's two-step verification (lost phone and recovery codes). The user is signed out everywhere and
+ * signs in with the password; their API keys keep working.
+ */
+adminRoutes.delete("/users/:id/mfa", async (c) => {
+  const db = c.var.db;
+  const [target] = await listUsers(db, c.req.param("id"));
+  if (!target) return c.json({ error: "User not found" }, 404);
+  await disableMfa(c, target.id, c.var.user.id);
+  if (target.id !== c.var.user.id) await db.batch(endSessionsStatements(db, target.id));
+  const [user] = await listUsers(db, target.id);
+  return c.json(user);
+});
+
+/** Security log of the whole instance, newest first (?userId=&before=<ms>&limit=). */
+adminRoutes.get("/audit-log", async (c) => {
+  const items = await listAudit(c.var.db, {
+    userId: c.req.query("userId") || undefined,
+    before: Number(c.req.query("before")) || undefined,
+    limit: Number(c.req.query("limit")) || 50,
+  });
+  return c.json({ items });
 });
 
 /** Deletes a user: memberships, sessions, devices and API keys go; the workspaces' data stays. */

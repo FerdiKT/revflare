@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { KeyRound, Link2, MailPlus, ShieldCheck, ShieldOff, Trash2, UserCheck, UserPlus, UserX } from "lucide-react";
+import { KeyRound, Link2, LockKeyholeOpen, MailPlus, ShieldCheck, ShieldOff, Trash2, UserCheck, UserPlus, UserX } from "lucide-react";
 import type { AdminUser, Role } from "@shared/types";
 import { Button, IconButton } from "../../components/ui/Button";
 import { useConfirm } from "../../components/ui/Confirm";
@@ -65,6 +65,11 @@ export function AdminUsersPage() {
                       {self && <Badge>You</Badge>}
                       {u.isAdmin && <Badge tone="violet" icon={<ShieldCheck />}>Admin</Badge>}
                       {disabled && <Badge tone="red">Disabled</Badge>}
+                      {u.mfa && (
+                        <Badge tone="green" title="Two-step verification is on">
+                          2FA
+                        </Badge>
+                      )}
                     </p>
                     <p className="truncate text-xs text-zinc-500">
                       {u.email} · joined {date(u.createdAt)} ·{" "}
@@ -116,6 +121,33 @@ export function AdminUsersPage() {
                     >
                       <KeyRound className="size-4" />
                     </IconButton>
+                    {u.mfa && (
+                      <IconButton
+                        label={`Turn off two-step verification for ${u.name}`}
+                        onClick={async () => {
+                          if (
+                            !(await confirm({
+                              title: `Turn off two-step verification for ${u.name}?`,
+                              message:
+                                "Only when they lost their phone and their recovery codes. They are signed out everywhere (web and iOS app) and sign in with their password alone, then can turn it on again. API keys keep working.",
+                              confirmLabel: "Turn off",
+                              danger: true,
+                            }))
+                          )
+                            return;
+                          try {
+                            await api.admin.resetUserMfa(u.id);
+                            invalidate("admin");
+                            if (self) invalidate("me");
+                            toast.success("Two-step verification turned off");
+                          } catch (err) {
+                            toast.error(err);
+                          }
+                        }}
+                      >
+                        <LockKeyholeOpen className="size-4" />
+                      </IconButton>
+                    )}
                     {!self && (
                       <IconButton
                         label={disabled ? `Enable ${u.name}` : `Disable ${u.name}`}

@@ -4,6 +4,8 @@ import { countHits, createDeviceSession, createWebSession, destroySession, princ
 import { hashPassword, timingSafeEqual, verifyPassword } from "../lib/crypto";
 import type { Db } from "../lib/db";
 import { magicLinkEmail, magicLinkEnabled, sender } from "../lib/email";
+import { audit } from "../lib/audit";
+import { mfaEnabled, mfaRequiredBody, verifyOtp } from "../lib/mfa";
 import { apnsConfigured } from "../lib/push";
 import { baseUrl, getSetting, setSetting } from "../lib/settings";
 import { newId, now, parseJson, randomToken, sha256Hex } from "../lib/util";
@@ -104,8 +106,13 @@ type Failures = { n: number; until: number };
 // Verified for unknown emails so they cost the same PBKDF2 as wrong passwords (no user enumeration by timing).
 const DUMMY_HASH = "pbkdf2$20000$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
 
-/** Checks email + password with a persistent per-IP and per-email throttle. */
-async function checkLogin(c: Ctx, body: { email?: unknown; password?: unknown }) {
+type LoginBody = { email?: unknown; password?: unknown; otp?: unknown; deviceName?: unknown };
+
+/**
+ * Checks email + password with a persistent per-IP and per-email throttle, then the two-step code (`otp`) when the user
+ * turned it on (401 code "mfa_required" without it, worker/lib/mfa.ts).
+ */
+async function checkLogin(c: Ctx, body: LoginBody): Promise<{ userId: string } | { error: string; status: 401 | 403 | 429; extra?: Record<string, unknown> }> {
   const db = c.var.db;
   const ipKey = `login_fail:${throttleIp(c.req.header("cf-connecting-ip"))}`;
   const email = normalizeEmail(body.email) ?? "";
@@ -121,17 +128,26 @@ async function checkLogin(c: Ctx, body: { email?: unknown; password?: unknown })
   if (!user || !ok) {
     const bump = (k: string, f: Failures) => setSetting(db, k, JSON.stringify({ n: (f.until > Date.now() ? f.n : 0) + 1, until: Date.now() + LOCK_MS }));
     await Promise.all([bump(ipKey, ipF), email ? bump(emailKey, emailF) : null]);
+    await audit(c, "login.fail", user?.id ?? null, user ? undefined : { email: email.slice(0, 200) });
     return { error: "Wrong email or password", status: 401 as const };
   }
   if (user.status !== "active") return { error: "This account is disabled", status: 403 as const };
+  // Two-step verification: the password alone does not sign in. Wrong codes have their own throttle.
+  const otp = await verifyOtp(c, user.id, body.otp);
+  if (!otp.ok) {
+    if (body.otp !== undefined && body.otp !== "") await audit(c, "login.mfa_fail", user.id, { reason: otp.error });
+    const { error, ...extra } = mfaRequiredBody(otp);
+    return { error, status: otp.status === 429 ? 429 : 401, extra };
+  }
   await db.batch([db.prepare("DELETE FROM settings WHERE key IN (?, ?)").bind(ipKey, emailKey), db.prepare("UPDATE users SET last_login_at = ? WHERE id = ?").bind(now(), user.id)]);
+  await audit(c, "login.success", user.id, { via: c.req.path.endsWith("/device") ? "app" : "web", mfa: otp.via });
   return { userId: user.id };
 }
 
 authRoutes.post("/login", async (c) => {
-  const body = await c.req.json<{ email?: unknown; password?: unknown }>().catch(() => ({}));
+  const body = await c.req.json<LoginBody>().catch(() => ({}) as LoginBody);
   const r = await checkLogin(c, body);
-  if ("error" in r) return c.json({ error: r.error }, r.status);
+  if ("error" in r) return c.json({ error: r.error, ...r.extra }, r.status);
   await createWebSession(c, r.userId);
   return c.json({ ok: true });
 });
@@ -183,14 +199,28 @@ authRoutes.post("/magic-link", async (c) => {
 authRoutes.post("/magic-link/verify", async (c) => {
   const db = c.var.db;
   if (!(await magicLinkEnabled(c.env, db))) return notEnabled(c);
-  const body = await c.req.json<{ token?: unknown }>().catch(() => ({}) as { token?: unknown });
+  const body = await c.req.json<{ token?: unknown; otp?: unknown }>().catch(() => ({}) as { token?: unknown; otp?: unknown });
   const token = typeof body.token === "string" ? body.token : "";
   const invalid = () => c.json({ error: "This sign-in link is invalid, used or expired. Request a new one." }, 400);
   if (!/^[\w-]{20,100}$/.test(token)) return invalid();
   const t = now();
+  const tokenHash = await sha256Hex(token);
+  // Two-step verification: the code is checked before the link is used up, so a missing or wrong code keeps it valid.
+  const pending = await db
+    .prepare("SELECT user_id FROM magic_links WHERE token_hash = ? AND used_at IS NULL AND expires_at > ?")
+    .bind(tokenHash, t)
+    .first<{ user_id: string }>();
+  if (!pending) return invalid();
+  if (await mfaEnabled(db, pending.user_id)) {
+    const otp = await verifyOtp(c, pending.user_id, body.otp);
+    if (!otp.ok) {
+      if (body.otp !== undefined && body.otp !== "") await audit(c, "login.mfa_fail", pending.user_id, { reason: otp.error, via: "email_link" });
+      return c.json(mfaRequiredBody(otp), otp.status === 429 ? 429 : 401);
+    }
+  }
   const row = await db
     .prepare("UPDATE magic_links SET used_at = ? WHERE token_hash = ? AND used_at IS NULL AND expires_at > ? RETURNING user_id")
-    .bind(t, await sha256Hex(token), t)
+    .bind(t, tokenHash, t)
     .first<{ user_id: string }>();
   if (!row) return invalid();
   const user = await db.prepare("SELECT status FROM users WHERE id = ?").bind(row.user_id).first<{ status: string }>();
@@ -199,6 +229,7 @@ authRoutes.post("/magic-link/verify", async (c) => {
     db.prepare("UPDATE magic_links SET used_at = ? WHERE user_id = ? AND used_at IS NULL").bind(t, row.user_id),
     db.prepare("UPDATE users SET last_login_at = ? WHERE id = ?").bind(t, row.user_id),
   ]);
+  await audit(c, "login.success", row.user_id, { via: "email_link" });
   await createWebSession(c, row.user_id);
   return c.json({ ok: true });
 });
@@ -226,9 +257,9 @@ async function deviceResponse(c: Ctx, userId: string, workspaceId: string | null
 
 /** iOS app sign-in with email and password: returns a device token (Authorization: Bearer rfd_...). */
 authRoutes.post("/device", async (c) => {
-  const body = await c.req.json<{ email?: unknown; password?: unknown; deviceName?: unknown }>().catch(() => ({}) as Record<string, unknown>);
+  const body = await c.req.json<LoginBody>().catch(() => ({}) as LoginBody);
   const r = await checkLogin(c, body);
-  if ("error" in r) return c.json({ error: r.error }, r.status);
+  if ("error" in r) return c.json({ error: r.error, ...r.extra }, r.status);
   return c.json(await deviceResponse(c, r.userId, null, normalizeName(body.deviceName)));
 });
 
@@ -244,6 +275,7 @@ authRoutes.post("/pair", async (c) => {
     .bind(now(), hash, now())
     .first<{ user_id: string; workspace_id: string }>();
   if (!row) return c.json({ error: "This code is invalid or expired. Show a new one in Revflare on the web." }, 400);
+  await audit(c, "device.pair", row.user_id, { via: "pairing_code" });
   return c.json(await deviceResponse(c, row.user_id, row.workspace_id, normalizeName(body.deviceName)));
 });
 

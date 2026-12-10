@@ -5,7 +5,7 @@ import { Logo, Wordmark } from "../components/Logo";
 import { Button } from "../components/ui/Button";
 import { Field, Input } from "../components/ui/Form";
 import { ErrorState } from "../components/ui/Misc";
-import { api } from "../lib/api";
+import { ApiError, api } from "../lib/api";
 import { AppLoginPanel } from "./AppLoginPanel";
 
 export function AuthShell({ title, subtitle, children }: { title: string; subtitle?: ReactNode; children: ReactNode }) {
@@ -82,6 +82,9 @@ export function AuthPage({
   const [sentTo, setSentTo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Two-step verification: asked once the server answers "mfa_required" for a right password.
+  const [otpNeeded, setOtpNeeded] = useState(false);
+  const [otp, setOtp] = useState("");
 
   const link = mode === "login" && !!magicLink && withLink;
   const submit = async (e: React.FormEvent) => {
@@ -95,9 +98,14 @@ export function AuthPage({
         return;
       }
       if (mode === "setup") await api.auth.setup({ name, email, password, workspaceName: workspaceName || undefined, currency, setupToken: setupToken ? token : undefined });
-      else await api.auth.login(email, password);
+      else await api.auth.login(email, password, otpNeeded ? otp.trim() : undefined);
       onDone();
     } catch (err) {
+      if (mode === "login" && isMfaRequired(err)) {
+        setOtpNeeded(true);
+        // The first answer only asks for the code; a wrong code or too many tries (429) is shown.
+        if (!otpNeeded && (err as ApiError).status !== 429) return;
+      }
       setError((err as Error).message);
     } finally {
       setBusy(false);
@@ -157,6 +165,7 @@ export function AuthPage({
             {(id) => <Input id={id} type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete={mode === "setup" ? "new-password" : "current-password"} required minLength={mode === "setup" ? 8 : undefined} />}
           </Field>
         )}
+        {mode === "login" && !link && otpNeeded && <OtpField value={otp} onChange={setOtp} />}
         {mode === "setup" && (
           <>
             <div className="grid grid-cols-2 gap-3">
@@ -182,6 +191,8 @@ export function AuthPage({
             onClick={() => {
               setWithLink(!link);
               setError(null);
+              setOtpNeeded(false);
+              setOtp("");
             }}
           >
             {link ? "Sign in with a password instead" : "Email me a sign-in link instead"}
@@ -217,14 +228,22 @@ export function MagicLinkPage({ onDone }: { onDone: () => void }) {
   const [token] = useState(() => window.location.hash.slice(1));
   const [error, setError] = useState<string | null>(token ? null : "This sign-in link is incomplete. Open it again from the email, or request a new one.");
   const [busy, setBusy] = useState(false);
-  const signIn = async () => {
+  const [otpNeeded, setOtpNeeded] = useState(false);
+  const [otp, setOtp] = useState("");
+  const signIn = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      await api.auth.verifyMagicLink(token);
+      await api.auth.verifyMagicLink(token, otpNeeded ? otp.trim() : undefined);
       window.history.replaceState(null, "", "/");
       onDone();
     } catch (err) {
+      // Two-step verification is on: the link stays valid until the code is right.
+      if (isMfaRequired(err)) {
+        setOtpNeeded(true);
+        if (!otpNeeded && (err as ApiError).status !== 429) return;
+      }
       setError((err as Error).message);
     } finally {
       setBusy(false);
@@ -235,14 +254,42 @@ export function MagicLinkPage({ onDone }: { onDone: () => void }) {
       <div className="space-y-4">
         {error && <ErrorState error={error} />}
         {token && (
-          <Button variant="primary" size="lg" className="w-full" loading={busy} onClick={signIn}>
-            Sign in
-          </Button>
+          <form onSubmit={signIn} className="space-y-4">
+            {otpNeeded && <OtpField value={otp} onChange={setOtp} />}
+            <Button type="submit" variant="primary" size="lg" className="w-full" loading={busy} disabled={otpNeeded && !otp.trim()}>
+              Sign in
+            </Button>
+          </form>
         )}
         <a href="/" className="block text-center text-sm text-zinc-500 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100">
           Back to sign in
         </a>
       </div>
     </AuthShell>
+  );
+}
+
+const isMfaRequired = (err: unknown) => err instanceof ApiError && err.code === "mfa_required";
+
+/** The two-step code asked after the password or the email link: a 6-digit code or a recovery code (letters too). */
+function OtpField({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+  return (
+    <Field label="Two-step code" required help="The 6-digit code from your authenticator app, or one of your recovery codes.">
+      {(id) => (
+        <Input
+          id={id}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          autoComplete="one-time-code"
+          autoCapitalize="off"
+          autoCorrect="off"
+          spellCheck={false}
+          placeholder="123456"
+          maxLength={20}
+          required
+          autoFocus
+        />
+      )}
+    </Field>
   );
 }

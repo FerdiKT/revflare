@@ -29,6 +29,7 @@ import { syncProducts } from "../apple/setup";
 import { checkAlerts, sendSummaries } from "./alerts";
 import { checkGoalPushes } from "./goals";
 import { retryAttributions } from "./attribution";
+import { AUDIT_RETENTION_MS } from "./audit";
 import { migrateSecretKey } from "./crypto";
 import { defineDbFunction, type Db } from "./db";
 import { continuePassRecompute } from "./entitlements";
@@ -133,7 +134,9 @@ export const cronTick = defineDbFunction("cronTick", async (db, args: { at: numb
         db.prepare("DELETE FROM pairing_codes WHERE expires_at < ?").bind(now() - HOUR),
         db.prepare("DELETE FROM magic_links WHERE expires_at < ?").bind(now()),
         db.prepare("DELETE FROM web_logins WHERE expires_at < ?").bind(now() - HOUR),
-        db.prepare("DELETE FROM settings WHERE (key LIKE 'login_fail:%' OR key LIKE 'mail\\_link:%' ESCAPE '\\' OR key LIKE 'app\\_login:%' ESCAPE '\\') AND json_extract(value, '$.until') < ?").bind(now()),
+        db.prepare("DELETE FROM settings WHERE (key LIKE 'login_fail:%' OR key LIKE 'mail\\_link:%' ESCAPE '\\' OR key LIKE 'app\\_login:%' ESCAPE '\\' OR key LIKE 'pw\\_fail:%' ESCAPE '\\' OR key LIKE 'mfa\\_fail:%' ESCAPE '\\') AND json_extract(value, '$.until') < ?").bind(now()),
+        // Security log (worker/lib/audit.ts): 180 days.
+        db.prepare("DELETE FROM audit_log WHERE at < ?").bind(now() - AUDIT_RETENTION_MS),
       ]);
     }
     // Apps never backfilled (e.g. a backfill stopped by the daily quota): a few per night, so the one-time imports

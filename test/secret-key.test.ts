@@ -9,7 +9,8 @@ function sqliteDb(): { db: Db; raw: DatabaseSync } {
   raw.exec(`CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
     CREATE TABLE credentials (id TEXT PRIMARY KEY, secret TEXT NOT NULL);
     CREATE TABLE meta_integrations (app_id TEXT PRIMARY KEY, token TEXT);
-    CREATE TABLE apps (id TEXT PRIMARY KEY, polar_secret TEXT);`);
+    CREATE TABLE apps (id TEXT PRIMARY KEY, polar_secret TEXT);
+    CREATE TABLE user_mfa (user_id TEXT PRIMARY KEY, secret_enc TEXT NOT NULL, next_secret_enc TEXT);`);
   const stmt = (sql: string, params: unknown[] = []) => ({
     bind: (...p: unknown[]) => stmt(sql, p),
     first: async <T>() => (raw.prepare(sql).get(...(params as never[])) ?? null) as T | null,
@@ -35,7 +36,7 @@ describe("SECRET_KEY migration", () => {
     const { db, raw } = sqliteDb();
     // Before: no SECRET_KEY, the database secret encrypts.
     const before = envWith(undefined);
-    const cred = await encryptJson(before, db, { privateKey: "p8" });
+    const cred = await encryptJson(before, db, { privateKey: "PLAINTEXT-P8-KEY" });
     const meta = await encryptJson(before, db, { token: "EAAB" });
     const polar = await encryptJson(before, db, { secret: "whsec" });
     raw.prepare("INSERT INTO credentials VALUES ('c1', ?)").run(cred);
@@ -47,7 +48,7 @@ describe("SECRET_KEY migration", () => {
     resetEncryptionKeys();
     const bucket = new Bucket();
     const after = envWith("a-new-secret-key-from-wrangler", bucket);
-    expect(await decryptJson(after, db, cred)).toEqual({ privateKey: "p8" });
+    expect(await decryptJson(after, db, cred)).toEqual({ privateKey: "PLAINTEXT-P8-KEY" });
     const fresh = await encryptJson(after, db, { privateKey: "new" });
     raw.prepare("INSERT INTO credentials VALUES ('c2', ?)").run(fresh);
 
@@ -56,14 +57,14 @@ describe("SECRET_KEY migration", () => {
     expect(bucket.objects.size).toBe(1);
     const backup = JSON.parse([...bucket.objects.values()][0]);
     expect(backup.rows.map((r: { blob: string }) => r.blob).sort()).toEqual([cred, meta, polar].sort());
-    expect(JSON.stringify(backup)).not.toContain("p8");
+    expect(JSON.stringify(backup)).not.toContain("PLAINTEXT-P8-KEY");
 
     // Every row now opens with SECRET_KEY alone (no database secret).
     const newCred = (raw.prepare("SELECT secret FROM credentials WHERE id = 'c1'").get() as { secret: string }).secret;
     expect(newCred).not.toBe(cred);
     raw.prepare("DELETE FROM settings WHERE key = 'encryption_key'").run();
     resetEncryptionKeys();
-    expect(await decryptJson(after, db, newCred)).toEqual({ privateKey: "p8" });
+    expect(await decryptJson(after, db, newCred)).toEqual({ privateKey: "PLAINTEXT-P8-KEY" });
     const newMeta = (raw.prepare("SELECT token FROM meta_integrations WHERE app_id = 'a1'").get() as { token: string }).token;
     expect(await decryptJson(after, db, newMeta)).toEqual({ token: "EAAB" });
     expect(await decryptJson(after, db, fresh)).toEqual({ privateKey: "new" });
@@ -71,7 +72,7 @@ describe("SECRET_KEY migration", () => {
     await expect(decryptJson(after, db, cred)).rejects.toThrow();
     raw.prepare("INSERT INTO settings VALUES ('encryption_key', ?)").run(dbSecret);
     resetEncryptionKeys();
-    expect(await decryptJson(envWith(undefined), db, cred)).toEqual({ privateKey: "p8" });
+    expect(await decryptJson(envWith(undefined), db, cred)).toEqual({ privateKey: "PLAINTEXT-P8-KEY" });
 
     // Runs once.
     resetEncryptionKeys();

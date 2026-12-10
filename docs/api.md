@@ -18,7 +18,7 @@ Sessions and device tokens pick the workspace from `X-Workspace-Id`, else the la
 
 - `GET /auth/status` → `AuthStatus` `{ setup, authenticated, setupToken?, magicLink?, appLogin?, pushLogin?, appStoreUrl? }` (`magicLink: true` when sign-in links by email are on: `EMAIL` binding + `EMAIL_FROM` set and turned on in Admin → Settings; `appLogin: true` when an iOS device is signed in on the instance, `pushLogin: true` when APNs is configured and a signed-in device has push; `appStoreUrl` from the optional `APP_STORE_URL` var).
 - `POST /auth/setup` `{ name, email, password, workspaceName?, currency?, setupToken? }` — first user only.
-- `POST /auth/login` `{ email, password }` → cookie.
+- `POST /auth/login` `{ email, password, otp? }` → cookie. With two-step verification on, without a right `otp`: `401 { code: "mfa_required", mfaRequired: true }` (same for `POST /auth/device` and `POST /auth/magic-link/verify { token, otp? }`; docs/security.md).
 - `POST /auth/magic-link` `{ email }` → `{ ok }`: emails a one-time sign-in link `<origin>/auth/link#<token>` (15 minutes) to an existing active account, sent after the response; the answer is the same for unknown accounts. `400` for an invalid email, `404` when sign-in links are off, `429` after 3 requests per email or 10 per IP in 15 minutes.
 - `POST /auth/magic-link/verify` `{ token }` → `{ ok }` + cookie. Works once; the user's other open links end. `400` invalid, used or expired; `403` disabled account; `404` when sign-in links are off (turning them off ends outstanding links).
 - `POST /auth/device` `{ email, password, deviceName? }` → `DeviceTokenResponse` `{ token, user, workspace, server }`.
@@ -56,7 +56,9 @@ the user's own device, active account) approves.
 ## Account
 
 - `GET /me` → `Me` (user with `dailyDigestEmail`, current workspace + permissions, all workspaces, auth kind, version, `features.push`, `features.email` = Email Sending configured).
-- `PATCH /me` `{ name?, dailyDigestEmail? }` (at least one; `dailyDigestEmail`: the daily digest email, sent only when email is configured, not with an API key), `POST /me/password` `{ current, password }`.
+- `PATCH /me` `{ name?, dailyDigestEmail? }` (at least one; `dailyDigestEmail`: the daily digest email, sent only when email is configured, not with an API key), `POST /me/password` `{ current, password }` (web session only, else `403 session_required`; 5 wrong current passwords per 15 minutes; signs out the other sessions and iOS devices, API keys keep working).
+- Two-step verification (web session only, docs/security.md): `GET /me/mfa`, `POST /me/mfa/setup` `{ otp? }` (otp when replacing an active factor), `POST /me/mfa/enable` `{ code }` → `{ recoveryCodes, replaced }`, `POST /me/mfa/disable` `{ otp }`, `POST /me/mfa/recovery` `{ otp }`.
+- `GET /me/security-log` `?before=&limit=` (session or device): the user's own security events.
 - `GET /workspaces`, `POST /workspaces` `{ name, currency }` (instance admin), `PATCH /workspace` `{ name?, currency? }`, `DELETE /workspace`.
 - `GET /members`, `POST /invitations` `{ email?, role }` → `{ url, expiresAt }`, `GET /invitations` (pending), `DELETE /invitations/:id`, `PATCH /members/:userId` `{ role }`, `DELETE /members/:userId`.
 - `GET /api-keys`, `POST /api-keys` `{ name }` → `{ id, name, token }` (shown once), `DELETE /api-keys/:id`.
@@ -65,6 +67,8 @@ the user's own device, active account) approves.
   `DevicePrefs`: `sales, renewals, trials, refunds, cancellations, alerts, funnelAlerts, dailySummary, weeklySummary` (booleans; `alerts`: revenue-side alerts, `funnelAlerts`: event silence / funnel anomaly / release regression, push kind `funnel`, default on), `minUsd`, `apps` (ids or null), `sound` (`cash`|`default`|`none`), `quietStart`/`quietEnd` (`"23:00"`), `timezone` (IANA), `locale`, `pushVersion` (set by the iOS app: the push texts its build knows; `1` = funnel alert pushes and the daily summary's digest line, which builds without it (0) do not get; `2` = sale / trial pushes of Apple Ads purchases name the source: `PUSH_BODY_SALE_ADS` (product, country, amount, "Apple Ads · <ad group name or #id>", the campaign when there is no ad group) for new subscriptions, purchases, renewals and conversions, `PUSH_BODY_TRIAL_ADS` (product, country, source) for trials; not for Apple's test attribution; older builds keep `PUSH_BODY_SALE` / `PUSH_BODY_TRIAL`; `3` = the "notifications silent" alert of an Android app says Google Play (`PUSH_BODY_ALERT_SILENT_PLAY`), older builds get `PUSH_BODY_ALERT_SILENT`; `4` = goal-reached pushes (push kind `goal`, for goals with `notify`, once per period: title `PUSH_TITLE_GOAL` with the goal's name, or `PUSH_TITLE_GOAL_<METRIC>` for an unnamed goal, body `PUSH_BODY_GOAL_REACHED` (current value, target); payload `goalId`), which older builds do not get).
 
 ## Instance administration (`/admin`, instance admins)
+
+- `GET /admin/audit-log` `?userId=&before=&limit=`: security events of the instance; `DELETE /admin/users/:id/mfa`: turns off a user's two-step verification (signs them out everywhere).
 
 Instance admins only, with a web session or a device token (`rfd_...`, e.g. `revflare login --email`): workspace API keys always get `403`, even an admin's. Responses are `cache-control: no-store`.
 

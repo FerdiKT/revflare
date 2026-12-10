@@ -24,6 +24,9 @@ export const APP_CSP = ["script-src 'self'", ...COMMON].join("; ");
 /** Pages written by hand or by the Worker (landing, upload page, demo notice): static inline scripts, no user markup. */
 export const PAGE_CSP = ["script-src 'self' 'unsafe-inline'", ...COMMON].join("; ");
 
+/** HTTPS only for a year, subdomains too (the Worker's own host only covers its own subdomains). */
+export const HSTS = "max-age=31536000; includeSubDomains";
+
 const isLocal = (host: string) => host === "localhost" || host === "127.0.0.1" || host === "[::1]";
 
 export const securityHeaders: MiddlewareHandler<AppEnv> = async (c, next) => {
@@ -33,6 +36,8 @@ export const securityHeaders: MiddlewareHandler<AppEnv> = async (c, next) => {
   c.res = new Response(c.res.body, c.res);
   const h = c.res.headers;
   h.set("x-content-type-options", "nosniff");
+  // Browsers ignore it over plain http (a local dev server).
+  if (!isLocal(new URL(c.req.url).hostname)) h.set("strict-transport-security", HSTS);
   if (!h.has("referrer-policy")) h.set("referrer-policy", "strict-origin-when-cross-origin");
   if ((h.get("content-type") ?? "").startsWith("text/html")) {
     h.set("x-frame-options", "DENY");

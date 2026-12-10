@@ -96,6 +96,8 @@ const ENCRYPTED_COLUMNS = [
   { table: "credentials", id: "id", column: "secret" },
   { table: "meta_integrations", id: "app_id", column: "token" },
   { table: "apps", id: "id", column: "polar_secret" },
+  { table: "user_mfa", id: "user_id", column: "secret_enc" },
+  { table: "user_mfa", id: "user_id", column: "next_secret_enc" },
 ] as const;
 
 export interface SecretKeyMigration {

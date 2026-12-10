@@ -22,6 +22,7 @@ import type {
   AttributedRevenue,
   AttributionHealth,
   AuthStatus,
+  AuditEntry,
   Breakdown,
   Chart,
   Cohorts,
@@ -41,6 +42,9 @@ import type {
   Me,
   Member,
   MetaDelivery,
+  MfaEnabled,
+  MfaSetup,
+  MfaStatus,
   MetaIntegration,
   MetaIntegrationUpdate,
   RefundRequestLogItem,
@@ -156,8 +160,9 @@ export async function request<T>(method: string, path: string, body?: unknown, i
   }
   const data = (await res.json().catch(() => null)) as unknown;
   if (!res.ok) {
-    if (res.status === 401 && !path.startsWith("/auth/")) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
     const { error: msg, code } = (data ?? {}) as { error?: string; code?: string };
+    // A wrong two-step code (401 mfa_required) is not a lost session.
+    if (res.status === 401 && code !== "mfa_required" && !path.startsWith("/auth/")) window.dispatchEvent(new Event(UNAUTHORIZED_EVENT));
     if (res.status === 503 && code === "quota") reportQuota();
     throw new ApiError(msg || `Request failed (${res.status})`, res.status, code);
   }
@@ -246,9 +251,10 @@ export const api = {
   auth: {
     status: () => get<AuthStatus>("/auth/status"),
     setup: (b: { name: string; email: string; password: string; workspaceName?: string; currency?: string; setupToken?: string }) => post<{ ok: true }>("/auth/setup", b),
-    login: (email: string, password: string) => post<{ ok: true }>("/auth/login", { email, password }),
+    /** `otp`: the two-step code (or a recovery code) after a 401 with code "mfa_required". */
+    login: (email: string, password: string, otp?: string) => post<{ ok: true }>("/auth/login", { email, password, otp }),
     magicLink: (email: string) => post<{ ok: true }>("/auth/magic-link", { email }),
-    verifyMagicLink: (token: string) => post<{ ok: true }>("/auth/magic-link/verify", { token }),
+    verifyMagicLink: (token: string, otp?: string) => post<{ ok: true }>("/auth/magic-link/verify", { token, otp }),
     /** Sign in with the iOS app: a QR request (default) or a push to the account's devices (docs/app-login-spec.md). */
     startAppLogin: (b: { kind: "qr" } | { kind: "push"; email: string }) => post<WebLoginStart>("/auth/app-login", b),
     pollAppLogin: (id: string, secret: string) => request<WebLoginPoll>("GET", `/auth/app-login/${encodeURIComponent(id)}`, undefined, { headers: { "x-login-secret": secret } }),
@@ -263,6 +269,16 @@ export const api = {
     /** Daily digest email (only sent when the server has Email Sending configured). */
     setDailyDigestEmail: (on: boolean) => patch<{ ok: true }>("/me", { dailyDigestEmail: on }),
     password: (current: string, password: string) => post<{ ok: true }>("/me/password", { current, password }),
+    /** Two-step verification (web session only, docs/security.md). */
+    mfa: {
+      status: () => get<MfaStatus>("/me/mfa"),
+      /** Starts enrollment; replacing an active factor (new phone) needs a current code. */
+      setup: (otp?: string) => post<MfaSetup>("/me/mfa/setup", otp ? { otp } : {}),
+      enable: (code: string) => post<MfaEnabled>("/me/mfa/enable", { code }),
+      disable: (otp: string) => post<{ ok: true }>("/me/mfa/disable", { otp }),
+      recovery: (otp: string) => post<{ recoveryCodes: string[] }>("/me/mfa/recovery", { otp }),
+    },
+    securityLog: (limit = 50) => get<{ items: AuditEntry[] }>(`/me/security-log?limit=${limit}`),
   },
   workspace: {
     create: (name: string, currency: string) => post<{ id: string }>("/workspaces", { name, currency }),
@@ -288,6 +304,8 @@ export const api = {
     users: () => get<{ items: AdminUser[] }>("/admin/users"),
     updateUser: (id: string, b: { name?: string; isAdmin?: boolean; status?: UserStatus; resetPassword?: true }) => patch<AdminUser & { password?: string }>(`/admin/users/${id}`, b),
     deleteUser: (id: string) => del(`/admin/users/${id}`),
+    /** Turns off a user's two-step verification (lost phone); they are signed out everywhere. */
+    resetUserMfa: (id: string) => del<AdminUser>(`/admin/users/${id}/mfa`),
     workspaces: () => get<{ items: AdminWorkspace[] }>("/admin/workspaces"),
     createWorkspace: (b: { name: string; currency?: string; ownerEmail?: string }) => post<AdminWorkspace>("/admin/workspaces", b),
     deleteWorkspace: (id: string) => del(`/admin/workspaces/${id}`),

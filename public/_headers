@@ -1,5 +1,6 @@
 # Security headers for pages served straight from static assets (the web app). Keep in sync with worker/lib/headers.ts.
 /*
+  Strict-Transport-Security: max-age=31536000; includeSubDomains
   X-Content-Type-Options: nosniff
   Referrer-Policy: strict-origin-when-cross-origin
   X-Frame-Options: DENY
