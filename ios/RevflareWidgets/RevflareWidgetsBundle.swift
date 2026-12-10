@@ -10,6 +10,7 @@ struct RevflareWidgetsBundle: WidgetBundle {
         RevenueChartWidget()
         SpotlightWidget()
         GoalWidget()
+        LiveUsersWidget()
         RevenueLiveActivity()
         TodayRevenueControl()
     }

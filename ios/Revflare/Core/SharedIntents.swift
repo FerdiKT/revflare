@@ -80,5 +80,6 @@ enum WidgetKinds {
     static let chart = "\(AppIdentity.bundleID).chart"
     static let spotlight = "\(AppIdentity.bundleID).spotlight"
     static let goal = "\(AppIdentity.bundleID).goal"
+    static let live = "\(AppIdentity.bundleID).live"
     static let control = "\(AppIdentity.bundleID).control.today"
 }

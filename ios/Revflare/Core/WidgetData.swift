@@ -158,3 +158,24 @@ enum WidgetData {
         return cached(appId: appId)
     }
 }
+
+/// Live users for the Live widget (`GET /live`), cached in the App Group so the widget keeps the last count offline.
+enum LiveWidgetData {
+    static func cacheKey(appId: String?) -> String { ResponseCache.key("widget-live", appId ?? "all") }
+
+    static func cached(appId: String?) -> LiveUsers? { ResponseCache.load(LiveUsers.self, key: cacheKey(appId: appId)) }
+
+    static func store(_ live: LiveUsers, appId: String?) { ResponseCache.store(live, key: cacheKey(appId: appId)) }
+
+    static func load(appId: String?) async -> LiveUsers? {
+        if let client = APIClient.current() {
+            do {
+                let live = try await client.live(apps: appId.map { [$0] } ?? [])
+                store(live, appId: appId)
+                for app in live.apps.prefix(3) { _ = await ResponseCache.icon(app.iconUrl) }
+                return live
+            } catch {}
+        }
+        return cached(appId: appId)
+    }
+}
