@@ -142,6 +142,9 @@ extension APIClient {
         try await get("/overview", query: ["apps": appsParam(apps), "tzOffset": String(TimeZone.current.secondsFromGMT() / 60)])
     }
 
+    /// Live users: installs with a RevflareKit event in the last 30 minutes.
+    func live(apps: Set<String> = []) async throws -> LiveUsers { try await get("/live", query: ["apps": appsParam(apps)]) }
+
     func apps() async throws -> AppList { try await get("/apps") }
 
     func app(_ id: String) async throws -> AppDetail { try await get("/apps/\(id)") }

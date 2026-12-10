@@ -17,6 +17,7 @@ import { GOAL_COLUMNS, GOAL_METRIC_INFO, GOALS_MAX, parseGoalInput, rowScope, ro
 import { FxCache, addDays, dayOf, dayStart } from "../lib/money";
 import { newId, now } from "../lib/util";
 import { projection, summaryOf } from "../lib/projection";
+import { liveUsers } from "../lib/live";
 
 export const metricRoutes = new Hono<AppEnv>();
 const read = requirePermission("read");
@@ -62,6 +63,17 @@ function interval(c: Ctx, from: string, to: string): Interval {
 metricRoutes.get("/overview", read, async (c) => {
   const tz = c.req.query("tzOffset");
   return c.json(await overview(c.env, { ...scope(c), ...(tz && Number.isFinite(Number(tz)) ? { tzOffset: Number(tz) } : {}) }));
+});
+
+/** Live users: installs with a RevflareKit event in the last 30 minutes (`apps=` to scope; worker/lib/live.ts). */
+metricRoutes.get("/live", read, async (c) => {
+  const s = scope(c);
+  try {
+    return c.json(await liveUsers(c.env, c.var.db, { workspaceId: s.workspaceId, appIds: s.appIds ?? null, origin: new URL(c.req.url).origin }));
+  } catch (err) {
+    if (err instanceof AnalyticsError) return c.json({ error: err.message, code: err.code }, err.status);
+    throw err;
+  }
 });
 
 /** Rule-based insights of the overview (the same list as `Overview.insights`). */

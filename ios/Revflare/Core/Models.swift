@@ -1894,3 +1894,54 @@ struct DownloadSyncResponse: Codable, Sendable {
     var id: String
     var reused: Bool?
 }
+
+/// `GET /live`: installs that sent a RevflareKit event in the last 30 minutes (production, test devices left out).
+/// Trails by 2-3 minutes; the server caches it 1 minute.
+struct LiveUsers: Codable, Hashable, Sendable {
+    struct Minute: Codable, Hashable, Sendable {
+        var at: Double
+        var users: Int
+    }
+
+    struct App: Codable, Hashable, Sendable, Identifiable {
+        var appId: String
+        var name: String
+        var iconUrl: String?
+        var users: Int
+        var id: String { appId }
+    }
+
+    struct Country: Codable, Hashable, Sendable, Identifiable {
+        var country: String
+        var users: Int
+        var id: String { country }
+    }
+
+    struct SilentApp: Codable, Hashable, Sendable, Identifiable {
+        var appId: String
+        var name: String
+        var lastEventAt: Double?
+        var id: String { appId }
+    }
+
+    var asOf: Double
+    var windowMinutes: Int
+    var configured: Bool
+    var total: Int
+    var minutes: [Minute]
+    var apps: [App]
+    var countries: [Country]
+    var silentApps: [SilentApp]
+    var sampled: Bool
+
+    var lastMinute: Int { minutes.last?.users ?? 0 }
+    var asOfDate: Date { Date(timeIntervalSince1970: asOf / 1000) }
+
+    static let preview = LiveUsers(
+        asOf: Date().timeIntervalSince1970 * 1000, windowMinutes: 30, configured: true, total: 184,
+        minutes: (0..<30).map { Minute(at: Double($0), users: 18 + Int(sin(Double($0) / 3) * 8) + $0 / 3) },
+        apps: [App(appId: "a", name: "Photo Lab", iconUrl: nil, users: 96), App(appId: "b", name: "Naturefulness", iconUrl: nil, users: 61),
+               App(appId: "c", name: "Safekeep", iconUrl: nil, users: 27)],
+        countries: [Country(country: "US", users: 58), Country(country: "TR", users: 41), Country(country: "DE", users: 22)],
+        silentApps: [], sampled: false)
+}

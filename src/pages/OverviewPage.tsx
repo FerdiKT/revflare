@@ -3,6 +3,7 @@ import { AlertTriangle, ArrowDownRight, ArrowRight, ArrowUpRight, Award, Calenda
 import type { Alert, Insight, Kpi, Overview } from "@shared/types";
 import { ChartSkeleton, Legend, ProgressRing, Sparkline, TimeChart } from "../components/charts";
 import { FilterBar } from "../components/FilterBar";
+import { LiveUsersCard } from "../components/LiveUsersCard";
 import { AppIcon } from "../components/Logo";
 import { StoreGlyph } from "../components/Platform";
 import { Badge, Card, CardHeader, Delta, EmptyState, ErrorState, PageHeader, Skeleton } from "../components/ui/Misc";
@@ -40,6 +41,7 @@ export function OverviewPage() {
         </div>
       </div>
       <InsightsCard insights={d?.insights} />
+      <LiveUsersCard apps={selected.length ? selected : undefined} now={now} />
       <KpiGrid kpis={d?.kpis} currency={d?.currency ?? "USD"} />
       <div className="mt-5 grid gap-5 lg:grid-cols-3 lg:items-start [&>*]:min-w-0">
         <MrrCard scopeKey={key} />

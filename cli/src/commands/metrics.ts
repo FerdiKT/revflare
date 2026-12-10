@@ -2,7 +2,7 @@ import { str } from "../args.js";
 import type { Command } from "../context.js";
 import { UsageError } from "../errors.js";
 import { bar, c, fmtChange, fmtDate, fmtMoney, fmtPct, fmtValue, println, printJson, sparkline, table, truncate } from "../format.js";
-import type { AtRisk, Breakdown, Chart, Cohorts, Forecast, Insight, Insights, MrrMovement, Overview, RevenueDaily, TodayApp } from "../types.js";
+import type { AtRisk, Breakdown, Chart, Cohorts, Forecast, Insight, Insights, LiveUsers, MrrMovement, Overview, RevenueDaily, TodayApp } from "../types.js";
 import { APP_OPTION, CURRENCY_OPTION, INTERVAL_OPTION, RANGE_OPTIONS, intervalQuery, parseMetric, positiveInt, rangeQuery, scopeQuery } from "./common.js";
 
 /** Metrics where a rise is bad news. */
@@ -29,6 +29,32 @@ export const insights: Command = {
     if (ctx.json) return printJson(r);
     if (!r.items.length) return println(c.gray("Nothing stands out right now."));
     printInsights(r.items);
+  },
+};
+
+export const live: Command = {
+  name: "live",
+  summary: "Users now: installs that sent a RevflareKit event in the last 30 minutes, per minute, app and country.",
+  options: { ...APP_OPTION },
+  max: 0,
+  examples: ["revflare live", "revflare live --app com.example.app --json"],
+  async run(ctx, { values }) {
+    const r = await ctx.api.get<LiveUsers>("/live", await scopeQuery(ctx, values));
+    if (ctx.json) return printJson(r);
+    if (!r.configured) return println(c.yellow("Event queries are not set up on this server (CF_ACCOUNT_ID / CF_ANALYTICS_TOKEN, see Events and funnels in the README)."));
+    println(`${c.bold(String(r.total))} ${r.total === 1 ? "user" : "users"} in the last ${r.windowMinutes} minutes${r.sampled ? c.gray(" (sampled, estimate)") : ""}  ${sparkline(r.minutes.map((m) => m.users))}  ${c.gray(`per minute, latest ${r.minutes.at(-1)?.users ?? 0}`)}`);
+    if (r.apps.length) {
+      println("");
+      println(table([{ header: "APP", flex: true }, { header: "USERS", align: "right" }, { header: "", align: "left" }], r.apps.slice(0, 15).map((a) => [a.name, String(a.users), bar(r.total ? a.users / r.total : 0, 16)])));
+    }
+    if (r.countries.length) {
+      println("");
+      println(table([{ header: "COUNTRY", flex: true }, { header: "USERS", align: "right" }], r.countries.map((x) => [x.country || "Unknown", String(x.users)])));
+    }
+    if (r.silentApps.length) {
+      println("", c.gray(`Not counted (no events from RevflareKit${r.silentApps.some((a) => a.lastEventAt) ? " for 7 days" : ""}): ${r.silentApps.map((a) => a.name).join(", ")}`));
+    }
+    println(c.gray("Trails by 2-3 minutes; an app counts only while it sends events."));
   },
 };
 

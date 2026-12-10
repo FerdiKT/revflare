@@ -148,6 +148,8 @@ struct OverviewContent: View {
                 InsightsCard(insights: insights, currency: o.currency)
             }
 
+            LiveUsersCard(scopedToApp: scopedToApp)
+
             KpiGrid(overview: o, net: net)
 
             MovementCard(movement: o.mrrMovement, currency: o.currency)
