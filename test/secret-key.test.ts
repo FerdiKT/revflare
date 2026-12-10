@@ -59,6 +59,9 @@ describe("SECRET_KEY migration", () => {
     expect(backup.rows.map((r: { blob: string }) => r.blob).sort()).toEqual([cred, meta, polar].sort());
     expect(JSON.stringify(backup)).not.toContain("PLAINTEXT-P8-KEY");
 
+    // After the move the database secret no longer opens anything (fallback off), even while it is kept.
+    resetEncryptionKeys();
+    await expect(decryptJson(after, db, cred)).rejects.toThrow();
     // Every row now opens with SECRET_KEY alone (no database secret).
     const newCred = (raw.prepare("SELECT secret FROM credentials WHERE id = 'c1'").get() as { secret: string }).secret;
     expect(newCred).not.toBe(cred);

@@ -1,11 +1,11 @@
 import type { Db } from "./db";
 import { getSetting, setSetting } from "./settings";
-import { base64url, fromBase64url, randomToken } from "./util";
+import { base64url, fromBase64url, parseJson, randomToken } from "./util";
 
 // Credentials (store API keys, Meta access tokens, Polar webhook secrets) are encrypted with AES-GCM. The key comes from
 // the SECRET_KEY secret, else from a random secret generated on first use and kept in the database (settings
-// `encryption_key`). When SECRET_KEY is set later, ciphertexts made with the database secret still decrypt (fallback
-// below) and the cron moves them to SECRET_KEY once (migrateSecretKey), after a backup to R2.
+// `encryption_key`). When SECRET_KEY is set later, ciphertexts made with the database secret still decrypt until the
+// cron moves them to SECRET_KEY (migrateSecretKey, once, after a backup to R2); after the move the fallback is off.
 let keyPromise: Promise<CryptoKey> | null = null;
 let legacyPromise: Promise<CryptoKey | null> | null = null;
 let migrationDone = false;
@@ -43,11 +43,16 @@ function encryptionKey(env: Env, db: Db): Promise<CryptoKey> {
   return keyPromise;
 }
 
-/** The database secret's key while SECRET_KEY is set and the database secret still exists, else null. */
+/**
+ * The database secret's key while SECRET_KEY is set, the database secret exists and the move to SECRET_KEY has not run
+ * yet (between setting SECRET_KEY and the next cron tick), else null: after the move nothing opens with it any more.
+ */
 function legacyKey(env: Env, db: Db): Promise<CryptoKey | null> {
   if (!env.SECRET_KEY) return Promise.resolve(null);
   if (!legacyPromise) {
     legacyPromise = (async () => {
+      const state = parseJson<Partial<SecretKeyMigration>>(await getSetting(db, SECRET_KEY_MIGRATION), {});
+      if (state.done) return null;
       const stored = await getSetting(db, LEGACY_SETTING);
       return stored && stored !== env.SECRET_KEY ? deriveKey(stored) : null;
     })();
@@ -164,6 +169,8 @@ export async function migrateSecretKey(env: Env, db: Db, at: number): Promise<Se
   }
   const result: SecretKeyMigration = { done: true, at, moved: legacyRows.length, kept, failed, ...(backup ? { backup } : {}) };
   await setSetting(db, SECRET_KEY_MIGRATION, JSON.stringify(result));
+  legacyPromise = null;
+  migrationDone = true;
   return result;
 }
 

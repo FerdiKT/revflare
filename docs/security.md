@@ -17,13 +17,14 @@ openssl rand -base64 32 | npx wrangler secret put SECRET_KEY
 
 What happens when `SECRET_KEY` is set on an instance that already stored keys:
 
-- Ciphertexts made with the database secret keep opening (fallback; each use logs `decrypt_legacy_key`).
+- Until the move below, ciphertexts made with the database secret keep opening (fallback; each use logs
+  `decrypt_legacy_key`). Once the move ran, the fallback is off.
 - The next cron tick moves them once (`migrateSecretKey`): the old ciphertexts are written to R2 first
   (`RAW` bucket, `backups/secret-key-migration-<time>.json`, ciphertexts only, no plaintext), each one is
   re-encrypted with `SECRET_KEY`, checked to open, then written. The result is in settings `secret_key_migration`
   (`moved`, `kept`, `failed`, `backup`) and in the cron log (`secretKey`).
 - The database secret is kept, so the move can be undone: write the backup's `blob`s back to their rows and remove
-  `SECRET_KEY`. Once the move is verified it can be deleted (`DELETE FROM settings WHERE key = 'encryption_key'`) together
+  `SECRET_KEY` and the settings row `secret_key_migration`. Once the move is verified it can be deleted (`DELETE FROM settings WHERE key = 'encryption_key'`) together
   with the R2 backup; until then, someone with both the database and the bucket could open the old ciphertexts.
 - Never change `SECRET_KEY` afterwards without re-encrypting: stored keys would stop opening.
 
