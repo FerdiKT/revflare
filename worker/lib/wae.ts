@@ -171,6 +171,23 @@ export function digestSql(dataset: string, appIds: string[], fromMs: number, toM
   return `SELECT index1 AS app, toStartOfDay(timestamp) AS day, ${COLUMNS.name} AS name, sum(_sample_interval) AS events FROM ${dataset} WHERE index1 IN (${apps}) AND timestamp >= toDateTime(${sec(fromMs)}) AND timestamp < toDateTime(${sec(toMs)}) AND ${COLUMNS.name} IN (${names})${testFilterSql({ excludedInstalls })} GROUP BY app, day, name LIMIT 10000`;
 }
 
+/**
+ * Live users (worker/lib/live.ts): distinct installs that sent any event in [fromMs, toMs) (receive time), per app, per
+ * minute and per country, production data from other devices than the apps' test ones.
+ */
+export function liveSql(dataset: string, appIds: string[], fromMs: number, toMs: number, excludedInstalls: readonly string[] = []): { apps: string; minutes: string; countries: string } {
+  if (!DATASET_RE.test(dataset)) throw new SqlValueError("Invalid dataset");
+  if (!appIds.length) throw new SqlValueError("No apps");
+  const apps = appIds.map((id) => sqlString(id, APP_ID_RE)).join(", ");
+  const where = `index1 IN (${apps}) AND timestamp >= toDateTime(${sec(fromMs)}) AND timestamp < toDateTime(${sec(toMs)})${testFilterSql({ excludedInstalls })}`;
+  const i = COLUMNS.install;
+  return {
+    apps: `SELECT index1 AS app, count(DISTINCT ${i}) AS users, max(_sample_interval) AS si FROM ${dataset} WHERE ${where} GROUP BY app LIMIT 1000`,
+    minutes: `SELECT toStartOfInterval(timestamp, INTERVAL '1' MINUTE) AS minute, count(DISTINCT ${i}) AS users FROM ${dataset} WHERE ${where} GROUP BY minute ORDER BY minute ASC LIMIT 100`,
+    countries: `SELECT ${COLUMNS.country} AS country, count(DISTINCT ${i}) AS users FROM ${dataset} WHERE ${where} GROUP BY country ORDER BY users DESC LIMIT 10`,
+  };
+}
+
 export interface StepQuery {
   appId: string;
   name: string;
@@ -245,8 +262,9 @@ function cacheApi(): Cache | null {
   }
 }
 
-/** Runs a query (cached 5 minutes by SQL text). `origin`: the request's, to use the Cache API too. */
-export async function runSql(env: Env, sql: string, opts: { origin?: string } = {}): Promise<Row[]> {
+/** Runs a query (cached by SQL text, 5 minutes unless `ttlMs`). `origin`: the request's, to use the Cache API too. */
+export async function runSql(env: Env, sql: string, opts: { origin?: string; ttlMs?: number } = {}): Promise<Row[]> {
+  const ttl = opts.ttlMs ?? QUERY_TTL_MS;
   const cfg = analyticsConfig(env);
   const key = `${cfg.accountId}\n${sql}`;
   const hit = memory.get(key);
@@ -262,7 +280,7 @@ export async function runSql(env: Env, sql: string, opts: { origin?: string } = 
       const rows = (await res.json().catch(() => null)) as Row[] | null;
       if (Array.isArray(rows)) {
         waeStats.cache++;
-        remember(key, rows);
+        remember(key, rows, ttl);
         return rows;
       }
     }
@@ -295,16 +313,16 @@ export async function runSql(env: Env, sql: string, opts: { origin?: string } = 
   } catch {
     throw new AnalyticsError("Analytics Engine SQL API: unexpected response (not JSON)", 502, "analytics_query_failed");
   }
-  remember(key, rows);
+  remember(key, rows, ttl);
   if (cache) {
-    await cache.put(cacheUrl, new Response(JSON.stringify(rows), { headers: { "content-type": "application/json", "cache-control": `max-age=${QUERY_TTL_MS / 1000}` } })).catch(() => undefined);
+    await cache.put(cacheUrl, new Response(JSON.stringify(rows), { headers: { "content-type": "application/json", "cache-control": `max-age=${Math.round(ttl / 1000)}` } })).catch(() => undefined);
   }
   return rows;
 }
 
-function remember(key: string, rows: Row[]) {
+function remember(key: string, rows: Row[], ttl = QUERY_TTL_MS) {
   if (memory.size >= MAX_CACHED) memory.delete(memory.keys().next().value!);
-  memory.set(key, { rows, expires: Date.now() + QUERY_TTL_MS });
+  memory.set(key, { rows, expires: Date.now() + ttl });
 }
 
 /** Numbers come back as numbers or strings (64-bit integers) depending on the column type. */

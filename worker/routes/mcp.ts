@@ -73,6 +73,12 @@ export function mcpRoutes(api: { fetch: (req: Request, env: Env, ctx: ExecutionC
       inputSchema: { type: "object", properties: { apps: rangeProps.apps } },
       run: (c, a) => call(c, "GET", `/insights${query(a, ["apps"])}`),
     },
+    get_live_users: {
+      description:
+        "Live users, like Firebase's realtime card: installs that sent any RevflareKit event in the last 30 minutes (production builds, the apps' test devices left out). total, one bucket per minute (oldest first), apps with users now, top 10 countries, and silentApps: apps that send no events (no RevflareKit events, or none for 7 days), so they are never counted. Trails by 1-2 minutes; cached 1 minute.",
+      inputSchema: { type: "object", properties: { apps: rangeProps.apps } },
+      run: (c, a) => call(c, "GET", `/live${query(a, ["apps"])}`),
+    },
     list_apps: {
       description:
         "Apps with their ids, platform (ios = App Store, android = Google Play, web = website selling through Polar), bundle ids (Android: package names), MRR, 28-day revenue, active subscriptions and where their store notifications go (iOS: App Store Server Notifications; Android: googlePlay setup status; web: polar webhook status). Optional platform filter.",
@@ -624,7 +630,7 @@ export function mcpRoutes(api: { fetch: (req: Request, env: Env, ctx: ExecutionC
               "'revenue' is what customers paid (net of refunds), 'proceeds' is what the developer gets after Apple's commission and VAT. " +
               "Start with get_overview, list_apps for app ids, get_chart for time series, get_breakdown for top apps/countries/products, " +
               "get_acquisition for where App Store visitors and downloads come from (source type, referrer, campaign), get_downloads for App Store downloads per day / app / country / device and download → trial / paid / revenue per download, " +
-              "get_event_summary / list_funnels / get_funnel_report for in-app events and where users drop off, list_experiments / get_experiment_results for A/B tests.",
+              "get_event_summary / list_funnels / get_funnel_report for in-app events and where users drop off, get_live_users for users in the last 30 minutes, list_experiments / get_experiment_results for A/B tests.",
           });
         case "ping":
           return reply({});

@@ -2502,3 +2502,29 @@ export interface AuditEntry {
   userAgent: string | null;
   data: Record<string, unknown> | null;
 }
+
+// Live users (GET /live, docs/api.md) ------------------------------------------------------------------------------
+
+/**
+ * Installs that sent any RevflareKit event in the last 30 minutes (production, test devices left out), like Firebase's
+ * realtime card. Trails by 1-2 minutes; cached 1 minute.
+ */
+export interface LiveUsers {
+  /** When it was computed (ms). */
+  asOf: number;
+  windowMinutes: number;
+  /** false: event queries are not set up on this server (CF_ACCOUNT_ID / CF_ANALYTICS_TOKEN). */
+  configured: boolean;
+  /** Distinct installs in the window, all apps of the scope. */
+  total: number;
+  /** One bucket per minute, oldest first (`at`: start of the minute, ms): installs with an event in that minute. */
+  minutes: { at: number; users: number }[];
+  /** Apps with users now, most first. */
+  apps: { appId: string; name: string; iconUrl: string | null; users: number }[];
+  /** Top 10 countries (ISO code, "" unknown). */
+  countries: { country: string; users: number }[];
+  /** Apps that send no events (none yet, or none for 7 days): never counted. */
+  silentApps: { appId: string; name: string; lastEventAt: number | null }[];
+  /** Analytics Engine sampled some of the data: counts are estimates. */
+  sampled: boolean;
+}

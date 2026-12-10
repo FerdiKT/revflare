@@ -2431,3 +2431,16 @@ export interface Downloads {
   firstDay: string | null;
   lastDay: string | null;
 }
+
+/** GET /live: installs with a RevflareKit event in the last 30 minutes (production, test devices left out). */
+export interface LiveUsers {
+  asOf: number;
+  windowMinutes: number;
+  configured: boolean;
+  total: number;
+  minutes: { at: number; users: number }[];
+  apps: { appId: string; name: string; iconUrl: string | null; users: number }[];
+  countries: { country: string; users: number }[];
+  silentApps: { appId: string; name: string; lastEventAt: number | null }[];
+  sampled: boolean;
+}
