@@ -29,6 +29,7 @@ import { syncProducts } from "../apple/setup";
 import { checkAlerts, sendSummaries } from "./alerts";
 import { checkGoalPushes } from "./goals";
 import { retryAttributions } from "./attribution";
+import { migrateSecretKey } from "./crypto";
 import { defineDbFunction, type Db } from "./db";
 import { continuePassRecompute } from "./entitlements";
 import { refreshFxRates } from "./fx";
@@ -68,6 +69,11 @@ export const cronTick = defineDbFunction("cronTick", async (db, args: { at: numb
   await db.prepare("INSERT INTO settings (key, value) VALUES ('due_checked_until', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").bind(String(args.at)).run();
 
   log.rollups = await rollups(db, 25);
+  // SECRET_KEY set after credentials were saved: move them from the database secret once (worker/lib/crypto.ts).
+  if (env.SECRET_KEY) {
+    const moved = await migrateSecretKey(env, db, args.at).catch((e) => ({ error: errorMessage(e) }));
+    if (moved) log.secretKey = moved;
+  }
   // Key events older than each app's retention: once a day, at most 5,000 rows a tick (worker/lib/key-events.ts).
   const pruned = await pruneKeyEvents(db, args.at).catch((e) => ({ error: errorMessage(e) }));
   if (pruned) log.keyEvents = pruned;
