@@ -37,8 +37,9 @@ const minuteOf = (v: unknown): number => {
 
 export async function liveUsers(env: Env, db: Db, args: { workspaceId: string; appIds: string[] | null; origin?: string; at?: number }): Promise<LiveUsers> {
   const at = args.at ?? now();
-  // [from, to): the last 30 whole minutes plus the current one, rounded so readers share the cached queries.
-  const toMs = Math.ceil((at + 1) / MINUTE) * MINUTE;
+  // [from, to): the last 30 whole minutes (the current one, still filling, is left out so the last bar is not always
+  // near zero), rounded so every reader in the minute shares the cached queries.
+  const toMs = Math.floor(at / MINUTE) * MINUTE;
   const fromMs = toMs - LIVE_WINDOW_MINUTES * MINUTE;
   const ids = args.appIds?.length ? args.appIds.slice(0, 200) : null;
   const { results: apps } = await db
