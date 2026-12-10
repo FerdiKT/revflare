@@ -717,7 +717,7 @@ function LiveStat({ appId, now }: { appId: string; now: number }) {
     <Stat
       label={<span className="flex items-center gap-1.5"><LiveDot on={!!d?.total} /> Live · last 30 min</span>}
       value={d ? (silent ? "—" : fullNumber(d.total)) : <Skeleton className="h-7 w-12" />}
-      sub={d ? (silent ? (silent.lastEventAt ? `No events since ${ago(silent.lastEventAt, now)}` : "No RevflareKit events") : `${fullNumber(d.minutes.at(-1)?.users ?? 0)} in the last minute`) : undefined}
+      sub={d ? (silent ? (silent.lastEventAt ? `No events since ${ago(silent.lastEventAt, now)}` : "No RevflareKit events") : `${fullNumber(d.minutes.at(-1)?.users ?? 0)} in the latest minute`) : undefined}
     />
   );
 }

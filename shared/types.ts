@@ -2507,7 +2507,7 @@ export interface AuditEntry {
 
 /**
  * Installs that sent any RevflareKit event in the last 30 minutes (production, test devices left out), like Firebase's
- * realtime card. Trails by 1-2 minutes; cached 1 minute.
+ * realtime card. Trails by 2-3 minutes; cached 1 minute.
  */
 export interface LiveUsers {
   /** When it was computed (ms). */

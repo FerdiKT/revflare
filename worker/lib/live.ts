@@ -2,7 +2,8 @@
 // last 30 minutes, per app, per minute and per country. Three Analytics Engine queries (worker/lib/wae.ts, liveSql)
 // cached 1 minute (the window is rounded to the minute, so every reader in that minute shares them); production data
 // from other devices than the apps' test ones (worker/lib/test-data.ts). Analytics Engine shows an event about a
-// minute after it is written, and RevflareKit uploads its events every 30 seconds: the count trails by 1-2 minutes.
+// minute or two after it is written, and RevflareKit uploads its events every 30 seconds: the window ends 2 minutes
+// before the current minute.
 // An install counts when it sent an event (app_open, session_start, screen_view, app_background, the app's own...); an
 // app open in the foreground without any event does not (no SDK heartbeat). Apps without events (no RevflareKit
 // events, or none for a week: settings `events_last:<app>`) are listed as `silent` and not queried.
@@ -16,6 +17,8 @@ import { analyticsConfig, analyticsMissing, liveSql, num, runSql } from "./wae";
 
 export const LIVE_WINDOW_MINUTES = 30;
 export const LIVE_TTL_MS = 60_000;
+/** Whole minutes left out at the end of the window (Analytics Engine delay). */
+export const LIVE_LAG_MINUTES = 2;
 const MINUTE = 60_000;
 /** An app whose last production event is older than this is "silent" (shown, not queried). */
 const SILENT_AFTER_MS = 7 * 86_400_000;
@@ -37,9 +40,10 @@ const minuteOf = (v: unknown): number => {
 
 export async function liveUsers(env: Env, db: Db, args: { workspaceId: string; appIds: string[] | null; origin?: string; at?: number }): Promise<LiveUsers> {
   const at = args.at ?? now();
-  // [from, to): the last 30 whole minutes (the current one, still filling, is left out so the last bar is not always
-  // near zero), rounded so every reader in the minute shares the cached queries.
-  const toMs = Math.floor(at / MINUTE) * MINUTE;
+  // [from, to): 30 whole minutes ending LIVE_LAG_MINUTES before the current one. Analytics Engine shows events about
+  // two minutes late (measured on production, plus RevflareKit's 30-second upload), so the newest minutes would always
+  // read near zero. Rounded so every reader in the minute shares the cached queries.
+  const toMs = Math.floor(at / MINUTE) * MINUTE - LIVE_LAG_MINUTES * MINUTE;
   const fromMs = toMs - LIVE_WINDOW_MINUTES * MINUTE;
   const ids = args.appIds?.length ? args.appIds.slice(0, 200) : null;
   const { results: apps } = await db

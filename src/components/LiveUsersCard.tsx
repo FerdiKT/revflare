@@ -35,8 +35,8 @@ function MinuteBars({ d }: { d: LiveUsers }) {
         ))}
       </div>
       <div className="mt-1 flex justify-between text-[11px] text-zinc-400 tabular-nums">
-        <span>-{d.windowMinutes} min</span>
-        <span>now</span>
+        <span>{d.minutes.length ? hhmm(d.minutes[0].at) : ""}</span>
+        <span>{d.minutes.length ? hhmm(d.minutes[d.minutes.length - 1].at) : ""}</span>
       </div>
     </div>
   );
@@ -92,7 +92,7 @@ export function LiveUsersCard({ apps, now }: { apps: string[] | undefined; now: 
         description={d ? <>Last {d.windowMinutes} minutes · production · updated {ago(d.asOf, now)}{d.sampled ? " · sampled estimate" : ""}</> : "Last 30 minutes"}
         action={
           <span className="text-xs text-zinc-400" title="Installs that sent any RevflareKit event. Analytics Engine shows events about a minute late; apps count only while they send events.">
-            Trails by 1–2 min
+            Trails by 2–3 min
           </span>
         }
       />
@@ -109,7 +109,7 @@ export function LiveUsersCard({ apps, now }: { apps: string[] | undefined; now: 
           <div>
             <p className="text-3xl font-semibold tracking-tight tabular-nums">{fullNumber(d.total)}</p>
             <p className="mb-3 text-xs text-zinc-500 dark:text-zinc-400">
-              {d.total === 1 ? "user" : "users"} · {fullNumber(d.minutes.at(-1)?.users ?? 0)} in the last minute
+              {d.total === 1 ? "user" : "users"} · {fullNumber(d.minutes.at(-1)?.users ?? 0)} in the latest minute
             </p>
             <MinuteBars d={d} />
           </div>

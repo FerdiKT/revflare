@@ -42,7 +42,7 @@ export const live: Command = {
     const r = await ctx.api.get<LiveUsers>("/live", await scopeQuery(ctx, values));
     if (ctx.json) return printJson(r);
     if (!r.configured) return println(c.yellow("Event queries are not set up on this server (CF_ACCOUNT_ID / CF_ANALYTICS_TOKEN, see Events and funnels in the README)."));
-    println(`${c.bold(String(r.total))} ${r.total === 1 ? "user" : "users"} in the last ${r.windowMinutes} minutes${r.sampled ? c.gray(" (sampled, estimate)") : ""}  ${sparkline(r.minutes.map((m) => m.users))}  ${c.gray(`per minute, now ${r.minutes.at(-1)?.users ?? 0}`)}`);
+    println(`${c.bold(String(r.total))} ${r.total === 1 ? "user" : "users"} in the last ${r.windowMinutes} minutes${r.sampled ? c.gray(" (sampled, estimate)") : ""}  ${sparkline(r.minutes.map((m) => m.users))}  ${c.gray(`per minute, latest ${r.minutes.at(-1)?.users ?? 0}`)}`);
     if (r.apps.length) {
       println("");
       println(table([{ header: "APP", flex: true }, { header: "USERS", align: "right" }, { header: "", align: "left" }], r.apps.slice(0, 15).map((a) => [a.name, String(a.users), bar(r.total ? a.users / r.total : 0, 16)])));
@@ -54,7 +54,7 @@ export const live: Command = {
     if (r.silentApps.length) {
       println("", c.gray(`Not counted (no events from RevflareKit${r.silentApps.some((a) => a.lastEventAt) ? " for 7 days" : ""}): ${r.silentApps.map((a) => a.name).join(", ")}`));
     }
-    println(c.gray("Trails by 1-2 minutes; an app counts only while it sends events."));
+    println(c.gray("Trails by 2-3 minutes; an app counts only while it sends events."));
   },
 };
 

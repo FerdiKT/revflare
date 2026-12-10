@@ -75,7 +75,7 @@ export function mcpRoutes(api: { fetch: (req: Request, env: Env, ctx: ExecutionC
     },
     get_live_users: {
       description:
-        "Live users, like Firebase's realtime card: installs that sent any RevflareKit event in the last 30 minutes (production builds, the apps' test devices left out). total, one bucket per minute (oldest first), apps with users now, top 10 countries, and silentApps: apps that send no events (no RevflareKit events, or none for 7 days), so they are never counted. Trails by 1-2 minutes; cached 1 minute.",
+        "Live users, like Firebase's realtime card: installs that sent any RevflareKit event in the last 30 minutes (production builds, the apps' test devices left out). total, one bucket per minute (oldest first), apps with users now, top 10 countries, and silentApps: apps that send no events (no RevflareKit events, or none for 7 days), so they are never counted. Trails by 2-3 minutes; cached 1 minute.",
       inputSchema: { type: "object", properties: { apps: rangeProps.apps } },
       run: (c, a) => call(c, "GET", `/live${query(a, ["apps"])}`),
     },
