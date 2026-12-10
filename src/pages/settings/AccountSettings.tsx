@@ -5,7 +5,9 @@ import { Card, ErrorState } from "../../components/ui/Misc";
 import { useToast } from "../../components/ui/Toast";
 import { api } from "../../lib/api";
 import { useSession } from "../../lib/session";
+import { invalidate } from "../../lib/useFetch";
 import { Section } from "../SettingsPage";
+import { SecurityActivitySection, TwoStepSection } from "./SecuritySettings";
 
 export function AccountSettings() {
   const { user, refresh, me, logout } = useSession();
@@ -92,7 +94,8 @@ export function AccountSettings() {
                 setCurrent("");
                 setPassword("");
                 setConfirmPw("");
-                toast.success("Password changed");
+                toast.success("Password changed", "Your other browsers and the iOS app were signed out.");
+                invalidate("me");
               } catch (err) {
                 setPwError((err as Error).message);
               } finally {
@@ -110,10 +113,13 @@ export function AccountSettings() {
               <Button type="submit" variant="primary" loading={pwBusy}>
                 Change password
               </Button>
+              <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">Signs out your other browsers and the iOS app (pair it again with a QR code). API keys keep working.</p>
             </div>
           </form>
         </Card>
       </Section>
+      <TwoStepSection />
+      <SecurityActivitySection />
       <Section title="Session">
         <Card className="flex flex-wrap items-center justify-between gap-3 p-5">
           <p className="text-sm text-zinc-500">

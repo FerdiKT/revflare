@@ -787,3 +787,6 @@
 "Auto-renew" = "Auto-renew";
 "%@ since yesterday" = "%@ since yesterday";
 "Expected proceeds" = "Expected proceeds";
+
+"Two-step code" = "Two-step code";
+"The 6-digit code from your authenticator app, or one of your recovery codes." = "The 6-digit code from your authenticator app, or one of your recovery codes.";

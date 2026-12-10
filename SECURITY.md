@@ -19,7 +19,10 @@ reinstalling it; the iOS app and RevflareKit by rebuilding them.
 ## Hardening your instance
 
 - **Set `SECRET_KEY`** (`wrangler secret put SECRET_KEY`) before adding App Store Connect, In-App Purchase or
-  RevenueCat keys. Without it the encryption key of the stored credentials lives in the database next to them.
+  RevenueCat keys. Without it the encryption key of the stored credentials lives in the database next to them. Set it
+  later and the stored keys move to it on their own (docs/security.md).
+- **Turn on two-step verification** (Settings → Account) for admins. HSTS, the security log and password-change rules are
+  described in docs/security.md.
 - **Create the first user right after deploying, or set `SETUP_TOKEN` first**: until an account exists, whoever opens
   the URL first becomes the instance admin.
 - Sign-in is throttled (8 failures per IP or IPv6 /64 and 10 per email, locked for 15 minutes). Passwords are hashed

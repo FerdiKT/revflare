@@ -787,3 +787,6 @@
 "Auto-renew" = "Otomatik yenileme";
 "%@ since yesterday" = "dünden beri %@";
 "Expected proceeds" = "Beklenen net gelir";
+
+"Two-step code" = "İki adımlı doğrulama kodu";
+"The 6-digit code from your authenticator app, or one of your recovery codes." = "Doğrulama uygulamandaki 6 haneli kod ya da kurtarma kodlarından biri.";

@@ -1446,6 +1446,8 @@ export interface AdminUser {
   status: UserStatus;
   createdAt: number;
   lastLoginAt: number | null;
+  /** Two-step verification is on (DELETE /admin/users/:id/mfa turns it off). */
+  mfa: boolean;
   workspaces: { id: string; name: string; role: Role }[];
 }
 
@@ -2462,4 +2464,41 @@ export interface OfferStats {
     revenue: number;
     proceeds: number;
   }[];
+}
+
+// Account security (docs/security.md) ----------------------------------------------------------------------------
+
+/** GET /me/mfa */
+export interface MfaStatus {
+  enabled: boolean;
+  /** Setup started, waiting for the first code (a new phone while `enabled`). */
+  pending: boolean;
+  enabledAt: number | null;
+  recoveryLeft: number;
+}
+
+/** POST /me/mfa/setup: shown once (QR code of `otpauth`, or the secret typed by hand). */
+export interface MfaSetup {
+  secret: string;
+  otpauth: string;
+}
+
+/** POST /me/mfa/enable */
+export interface MfaEnabled {
+  /** New recovery codes, shown once (empty when a new phone replaced the old one). */
+  recoveryCodes: string[];
+  replaced: boolean;
+}
+
+/** GET /me/security-log, GET /admin/audit-log */
+export interface AuditEntry {
+  id: string;
+  at: number;
+  userId: string | null;
+  /** "session", "device", "api_key:<id>" or "anonymous" (sign-in attempts). */
+  actor: string | null;
+  action: string;
+  ip: string | null;
+  userAgent: string | null;
+  data: Record<string, unknown> | null;
 }

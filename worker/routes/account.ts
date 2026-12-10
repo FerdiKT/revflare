@@ -4,12 +4,14 @@ import type { ApiKey, Device, Me, Member, PairingCode, Role, WorkspaceSummary } 
 import { API_VERSION, VERSION } from "../../shared/version";
 import { ROLES, createApiKey, requireAdmin, requirePermission, wsId, type AppEnv } from "../lib/auth";
 import { hashPassword, verifyPassword } from "../lib/crypto";
+import { audit, listAudit } from "../lib/audit";
+import { disableMfa, enableMfa, mfaStatus, regenerateRecovery, startSetup, verifyOtp } from "../lib/mfa";
 import { deleteWorkspace } from "../lib/admin";
 import { bumpDataVersion } from "../lib/metrics";
 import { APP_PUSH_KINDS, DEFAULT_PREFS, apnsConfigured, parsePrefs, pushToDevice, type AppPushOverride } from "../lib/push";
 import { emailConfigured } from "../lib/email";
-import { baseUrl } from "../lib/settings";
-import { newId, now, randomToken, sha256Hex } from "../lib/util";
+import { baseUrl, getSetting, setSetting } from "../lib/settings";
+import { newId, now, parseJson, randomToken, sha256Hex } from "../lib/util";
 import { normalizeEmail, normalizeName, passwordError } from "./auth";
 
 export const accountRoutes = new Hono<AppEnv>();
@@ -66,15 +68,107 @@ accountRoutes.patch("/me", async (c) => {
   return c.json({ ok: true });
 });
 
+const PW_MAX_FAILURES = 5;
+const PW_WINDOW_MS = 15 * 60_000;
+
+/**
+ * { current, password }: web session only (an API key or iOS device token gets 403 session_required), the current
+ * password checked with a per-user throttle (5 wrong in 15 minutes). Signs out the user's other web sessions and iOS
+ * devices; API keys keep working.
+ */
 accountRoutes.post("/me/password", async (c) => {
-  if (c.var.auth === "api_key") return c.json({ error: "Not with an API key" }, 403);
+  if (c.var.auth !== "session") return c.json({ error: "Change the password in Revflare on the web", code: "session_required" }, 403);
+  const db = c.var.db;
+  const userId = c.var.user.id;
+  const failKey = `pw_fail:${userId}`;
+  const f = parseJson<{ n: number; until: number }>(await getSetting(db, failKey), { n: 0, until: 0 });
+  if (f.n >= PW_MAX_FAILURES && f.until > Date.now()) return c.json({ error: "Too many wrong passwords. Try again in 15 minutes." }, 429);
   const body = await c.req.json<{ current?: unknown; password?: unknown }>().catch(() => ({}) as Record<string, unknown>);
-  const row = await c.var.db.prepare("SELECT password_hash FROM users WHERE id = ?").bind(c.var.user.id).first<{ password_hash: string }>();
-  if (!row || !(await verifyPassword(String(body.current ?? ""), row.password_hash))) return c.json({ error: "The current password is wrong" }, 400);
+  const row = await db.prepare("SELECT password_hash FROM users WHERE id = ?").bind(userId).first<{ password_hash: string }>();
+  if (!row || !(await verifyPassword(String(body.current ?? ""), row.password_hash))) {
+    await setSetting(db, failKey, JSON.stringify({ n: (f.until > Date.now() ? f.n : 0) + 1, until: Date.now() + PW_WINDOW_MS }));
+    await audit(c, "password.fail", userId);
+    return c.json({ error: "The current password is wrong" }, 400);
+  }
   const err = passwordError(body.password);
   if (err) return c.json({ error: err }, 400);
-  await c.var.db.prepare("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?").bind(await hashPassword(String(body.password)), now(), c.var.user.id).run();
+  const keep = c.var.sessionId ?? null;
+  await db.batch([
+    db.prepare("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?").bind(await hashPassword(String(body.password)), now(), userId),
+    db.prepare("DELETE FROM devices WHERE user_id = ? AND (session_id IS NULL OR session_id IS NOT ?)").bind(userId, keep),
+    db.prepare("DELETE FROM sessions WHERE user_id = ? AND id IS NOT ?").bind(userId, keep),
+    db.prepare("DELETE FROM magic_links WHERE user_id = ?").bind(userId),
+    db.prepare("DELETE FROM settings WHERE key = ?").bind(failKey),
+  ]);
+  await audit(c, "password.change", userId);
   return c.json({ ok: true });
+});
+
+// Two-step verification (worker/lib/mfa.ts, docs/security.md) and the security log. Web session only, except reading.
+
+const webOnly = (c: { var: AppEnv["Variables"] }) => c.var.auth !== "session";
+const sessionRequired = { error: "Two-step verification is managed in Revflare on the web", code: "session_required" };
+
+accountRoutes.get("/me/mfa", async (c) => {
+  if (c.var.auth === "api_key") return c.json({ error: "Not with an API key" }, 403);
+  return c.json(await mfaStatus(c.var.db, c.var.user.id));
+});
+
+/** Starts enrollment (a new pending secret, shown once as otpauth:// URL). Replacing an active factor needs { otp }. */
+accountRoutes.post("/me/mfa/setup", async (c) => {
+  if (webOnly(c)) return c.json(sessionRequired, 403);
+  const body = await c.req.json<{ otp?: unknown }>().catch(() => ({}) as { otp?: unknown });
+  const status = await mfaStatus(c.var.db, c.var.user.id);
+  if (status.enabled) {
+    const otp = await verifyOtp(c, c.var.user.id, body.otp);
+    if (!otp.ok) return c.json({ error: otp.error, code: "mfa_required" }, otp.status === 429 ? 429 : 401);
+  }
+  const r = await startSetup(c, c.var.user.id, c.var.user.email);
+  await audit(c, "mfa.setup", c.var.user.id, status.enabled ? { replacing: true } : undefined);
+  return c.json(r);
+});
+
+/** { code }: confirms the pending secret. The first time: recovery codes (shown once); other sessions and devices end. */
+accountRoutes.post("/me/mfa/enable", async (c) => {
+  if (webOnly(c)) return c.json(sessionRequired, 403);
+  const body = await c.req.json<{ code?: unknown }>().catch(() => ({}) as { code?: unknown });
+  const code = typeof body.code === "string" ? body.code : "";
+  if (!/^\d{6}$/.test(code.replace(/\s/g, ""))) return c.json({ error: "Enter the 6-digit code from your authenticator app" }, 400);
+  const r = await enableMfa(c, c.var.user.id, code, c.var.sessionId ?? null);
+  if ("error" in r) return c.json({ error: r.error }, r.status);
+  return c.json(r);
+});
+
+/** { otp } (a code or a recovery code): turns it off. */
+accountRoutes.post("/me/mfa/disable", async (c) => {
+  if (webOnly(c)) return c.json(sessionRequired, 403);
+  const body = await c.req.json<{ otp?: unknown }>().catch(() => ({}) as { otp?: unknown });
+  const status = await mfaStatus(c.var.db, c.var.user.id);
+  if (!status.enabled && !status.pending) return c.json({ ok: true });
+  if (status.enabled) {
+    const otp = await verifyOtp(c, c.var.user.id, body.otp);
+    if (!otp.ok) return c.json({ error: otp.error, code: "mfa_required" }, otp.status === 429 ? 429 : 401);
+  }
+  await disableMfa(c, c.var.user.id);
+  return c.json({ ok: true });
+});
+
+/** { otp }: new recovery codes (the old ones stop working). */
+accountRoutes.post("/me/mfa/recovery", async (c) => {
+  if (webOnly(c)) return c.json(sessionRequired, 403);
+  const body = await c.req.json<{ otp?: unknown }>().catch(() => ({}) as { otp?: unknown });
+  const status = await mfaStatus(c.var.db, c.var.user.id);
+  if (!status.enabled) return c.json({ error: "Two-step verification is off" }, 409);
+  const otp = await verifyOtp(c, c.var.user.id, body.otp);
+  if (!otp.ok) return c.json({ error: otp.error, code: "mfa_required" }, otp.status === 429 ? 429 : 401);
+  return c.json({ recoveryCodes: await regenerateRecovery(c, c.var.user.id) });
+});
+
+/** The user's own security events, newest first (?before=<ms>&limit=). */
+accountRoutes.get("/me/security-log", async (c) => {
+  if (c.var.auth === "api_key") return c.json({ error: "Not with an API key" }, 403);
+  const items = await listAudit(c.var.db, { userId: c.var.user.id, before: Number(c.req.query("before")) || undefined, limit: Number(c.req.query("limit")) || 50 });
+  return c.json({ items });
 });
 
 // Workspaces --------------------------------------------------------------------------------------------------------
@@ -188,11 +282,13 @@ accountRoutes.post("/api-keys", requirePermission("read"), async (c) => {
   const body = await c.req.json<{ name?: unknown }>().catch(() => ({}) as Record<string, unknown>);
   const name = normalizeName(body.name) ?? "API key";
   const key = await createApiKey(c.var.db, name, c.var.user.id, wsId(c));
+  await audit(c, "apikey.create", c.var.user.id, { id: key.id, name, workspaceId: wsId(c) });
   return c.json({ id: key.id, name, token: key.token });
 });
 
 accountRoutes.delete("/api-keys/:id", requirePermission("read"), async (c) => {
-  await c.var.db.prepare("DELETE FROM api_keys WHERE id = ? AND workspace_id = ? AND user_id = ?").bind(c.req.param("id"), wsId(c), c.var.user.id).run();
+  const r = await c.var.db.prepare("DELETE FROM api_keys WHERE id = ? AND workspace_id = ? AND user_id = ?").bind(c.req.param("id"), wsId(c), c.var.user.id).run();
+  if (r.meta.changes) await audit(c, "apikey.delete", c.var.user.id, { id: c.req.param("id"), workspaceId: wsId(c) });
   return c.json({ ok: true });
 });
 
@@ -210,6 +306,7 @@ accountRoutes.post("/pairing-codes", requirePermission("read"), async (c) => {
     .prepare("INSERT INTO pairing_codes (code_hash, user_id, workspace_id, created_at, expires_at) VALUES (?, ?, ?, ?, ?)")
     .bind(await sha256Hex(code), c.var.user.id, wsId(c), t, expiresAt)
     .run();
+  await audit(c, "pairing.create", c.var.user.id, { workspaceId: wsId(c) });
   const server = await baseUrl(c.env, c.var.db, c.req.url);
   const body: PairingCode = { code, url: `revflare://pair?server=${encodeURIComponent(server)}&code=${code}`, expiresAt };
   return c.json(body);

@@ -1330,6 +1330,8 @@ export interface AdminUser {
   status: UserStatus;
   createdAt: number;
   lastLoginAt: number | null;
+  /** Two-step verification is on. */
+  mfa: boolean;
   workspaces: { id: string; name: string; role: Role }[];
 }
 
