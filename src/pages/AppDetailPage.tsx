@@ -16,6 +16,7 @@ import { api } from "../lib/api";
 import { ago, cn, dateTime, dayLabel, fullNumber, money, periodLabel } from "../lib/format";
 import { useSession } from "../lib/session";
 import { invalidate, useFetch, useNow } from "../lib/useFetch";
+import { LiveDot, useLiveUsers } from "../components/LiveUsersCard";
 
 const PRODUCT_TYPES: Record<string, string> = {
   auto_renewable: "Auto-renewable subscription",
@@ -148,11 +149,12 @@ export function AppDetailPage() {
         </Link>
       </div>
 
-      <Card className="grid grid-cols-2 gap-5 p-5 sm:grid-cols-4">
+      <Card className="grid grid-cols-2 gap-5 p-5 sm:grid-cols-3 lg:grid-cols-5">
         <Stat label="MRR" value={money(a.mrr, currency)} />
         <Stat label="Revenue · 28 days" value={money(a.revenue28d, currency)} />
         <Stat label="Active subscriptions" value={fullNumber(a.activeSubscriptions)} />
         <Stat label="Active trials" value={fullNumber(a.activeTrials)} />
+        <LiveStat appId={a.id} now={now} />
       </Card>
 
       <div className="mt-5 grid gap-5 lg:grid-cols-3 [&>*]:min-w-0">
@@ -703,5 +705,19 @@ function SdkKeyCard({ app, manage, busy, onRotate }: { app: App; manage: boolean
         )}
       </div>
     </Card>
+  );
+}
+
+/** Live users of this app (GET /live?apps=<id>): installs with a RevflareKit event in the last 30 minutes. */
+function LiveStat({ appId, now }: { appId: string; now: number }) {
+  const { data: d, error } = useLiveUsers([appId]);
+  if ((d && !d.configured) || (error && !d)) return null;
+  const silent = d?.silentApps.find((x) => x.appId === appId);
+  return (
+    <Stat
+      label={<span className="flex items-center gap-1.5"><LiveDot on={!!d?.total} /> Live · last 30 min</span>}
+      value={d ? (silent ? "—" : fullNumber(d.total)) : <Skeleton className="h-7 w-12" />}
+      sub={d ? (silent ? (silent.lastEventAt ? `No events since ${ago(silent.lastEventAt, now)}` : "No RevflareKit events") : `${fullNumber(d.minutes.at(-1)?.users ?? 0)} in the latest minute`) : undefined}
+    />
   );
 }

@@ -790,3 +790,23 @@
 
 "Two-step code" = "İki adımlı doğrulama kodu";
 "The 6-digit code from your authenticator app, or one of your recovery codes." = "Doğrulama uygulamandaki 6 haneli kod ya da kurtarma kodlarından biri.";
+
+/* Live users (GET /live): Overview card, app page and the Live users widget. */
+"Live · last 30 min" = "Canlı · son 30 dk";
+"user" = "kullanıcı";
+"users" = "kullanıcı";
+"%lld in the latest minute" = "en son dakikada %lld";
+"Top apps" = "En çok kullanılanlar";
+"Top countries" = "Öne çıkan ülkeler";
+"Not counted (no RevflareKit events): %@" = "Sayılmayanlar (RevflareKit olayı yok): %@";
+"No events from RevflareKit since %@: this app is not counted." = "%@ tarihinden beri RevflareKit olayı yok: bu uygulama sayılmıyor.";
+"This app sends no RevflareKit events, so it is not counted." = "Bu uygulama RevflareKit olayı göndermiyor, bu yüzden sayılmıyor.";
+"Users per minute" = "Dakika başına kullanıcı";
+"Live users" = "Canlı kullanıcılar";
+"People using your apps in the last 30 minutes." = "Son 30 dakikada uygulamalarını kullananlar.";
+"%lld users · last 30 min" = "%lld kullanıcı · son 30 dk";
+"30 min" = "30 dk";
+"No one right now" = "Şu an kimse yok";
+"Live users need event queries on your Revflare server" = "Canlı kullanıcılar için Revflare sunucunda olay sorguları açık olmalı";
+"Live" = "Canlı";
+"users · last 30 min" = "kullanıcı · son 30 dk";

@@ -19,7 +19,7 @@ import { remoteConfig } from "./commands/remote-config.js";
 import { experiments } from "./commands/experiments.js";
 import { events, funnels } from "./commands/events.js";
 import { alerts, alertsResolve, goals, goalsAdd, goalsArchive, goalsEdit, goalsList, goalsRemove, goalsRemoveAlias, goalsReorder, goalsShow, jobs, jobsCancel, jobsShow } from "./commands/manage.js";
-import { atRisk, breakdown, chart, cohorts, forecast, insights, mrrMovement, overview, revenueDaily } from "./commands/metrics.js";
+import { atRisk, breakdown, chart, cohorts, forecast, insights, live, mrrMovement, overview, revenueDaily } from "./commands/metrics.js";
 import { projection } from "./commands/projection.js";
 import { importRevenuecatCharts } from "./commands/rccharts.js";
 import { skillInstall } from "./commands/skill.js";
@@ -39,6 +39,7 @@ export const COMMANDS: Command[] = [
   skillInstall,
   overview,
   insights,
+  live,
   apps,
   app,
   googlePlay,
@@ -110,7 +111,7 @@ const GROUPS: Array<[string, string[]]> = [
   ["Apple Ads", ["attribution", "ltv", "sdk-key"]],
   ["Meta Ads", ["meta"]],
   ["Paywalls & remote config", ["offerings", "entitlements", "config", "experiments"]],
-  ["Events & funnels", ["events", "funnels"]],
+  ["Events & funnels", ["live", "events", "funnels"]],
   ["App Store downloads", ["downloads", "downloads sync"]],
   ["App Store acquisition", ["acquisition", "acquisition campaigns", "acquisition status", "acquisition requests", "acquisition import"]],
   ["Alerts & goals", ["alerts", "alerts resolve", "goals", "goals show", "goals add", "goals edit", "goals archive", "goals reorder", "goals rm"]],
@@ -146,6 +147,7 @@ export function mainHelp(): string {
     "  revflare transactions --follow",
     "  revflare attribution --range 90d --by keyword",
     "  revflare ltv --by campaign --cohort month --range 12m",
+    "  revflare live",
     "  revflare acquisition --by campaign --range 90d",
     "  revflare downloads --range 90d --by country",
     "  revflare meta com.example.app log",
